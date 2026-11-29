@@ -110,6 +110,7 @@ void app_splash(void);
  * plat_usb_audio_in in the render: the platform adds none of it to the output), and the USB audio input is Optimist's
  * four capture channels by SYSTEM > USB AUDIO's routing (APP_USB_CAPTURE: app_usb_capture, core/opt_core.c) */
 #define APP_USB_CAPTURE
+#define APP_USB_ROUTE                   /* plat_usb_audio_route / plat_usb_audio_in exist (built in only for an app that asks) */
 /* Bluetooth audio takes the plain output, never the FM-1's own codec's correction (SPK LOWCUT / HP BASS: APP_BT_FRAMES,
  * app_bt_frames, core/opt_core.c) */
 #define APP_BT_FRAMES

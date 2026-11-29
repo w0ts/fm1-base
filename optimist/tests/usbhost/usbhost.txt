@@ -1,36 +1,27 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Optimist's USB MIDI host in the trial (USB_HOST: profiles/dev-usbhost.config, optimist/run.sh's usbhost run;
-# ui/opt_usbh.h) on fm1-base's host simulator's USB-MIDI device (usbh plug ...). SYSTEM > USB: MODE DEVICE at boot,
-# HOST from the page; a keyboard plugged in: its name, its notes play a track, nothing from a computer meanwhile;
-# CLOCK OUT and the FM-1's notes go to it, not to a computer; its clock followed as the USB port's; unplugged: its held
-# notes end; NO MIDI for a stick; back to DEVICE: the computer again; a restart is DEVICE
+# ui/opt_usbh.h) on fm1-base's host simulator's USB-MIDI device (usbh plug ...). The port's mode is automatic (no page): a
+# device at boot, a host looking for a device after 4 s with no computer on the bus (usb unplug); a keyboard plugged in: its
+# notes play a track, nothing from a computer meanwhile; CLOCK OUT and the FM-1's notes go to it, not to a computer; its clock
+# followed as the USB port's; unplugged: its held notes end; NO MIDI for a stick; 4 s with nothing: a device again, the
+# computer's notes play; a computer present is never interrupted; a restart is a device
 wait 1500
 master 2048
 wait 100
 # boot: a device, the computer's notes play
 expect usbh 0
-expect usbh_mode 0
+expect usbh_auto 0
 midi 90 3C 64
 wait 60
 expect voices >0
 midi 80 3C 00
 wait 600
 expect voices 0
-# SYSTEM > USB (GLO twice; INFO, BT MIDI, BT AUDIO, WI-FI, then USB: with the connections since 2026-11-09):
-# MODE DEVICE, DEVICE NONE
-tap GLO
-wait 100
-tap GLO
-wait 100
-spin SELECT 4
-wait 100
-cells
-# MODE HOST (KNOB 1): the port a host, nothing plugged in
-spin K1 1
-wait 200
-cells
-expect usbh_mode 1
+# the computer's cable out: after 4 s the port is a host, looking
+usb unplug
+wait 4600
 expect usbh 1
+expect usbh_auto 1
 # the computer is not there: its notes are dropped
 midi 90 3C 64
 wait 60
@@ -38,7 +29,6 @@ expect voices 0
 # a keyboard plugged in (behind a powered hub): connected, DEVICE its name
 usbh plug Test_Keys_25
 wait 400
-cells
 expect usbh 2
 # its notes play track 1 (channel 1, as any input), and end
 usbh midi 90 3C 64
@@ -77,30 +67,61 @@ usbh unplug
 wait 700
 expect voices 0
 expect usbh 1
-cells
 # a stick with no MIDI: NO MIDI, never connected
 usbh plug Stick nomidi
 wait 400
-cells
 expect usbh 1
 usbh unplug
 wait 100
-# back to DEVICE (YES on MODE: round): the computer's notes play again
-tap SAVE
-wait 200
-cells
-expect usbh_mode 0
+# 4 s with nothing: a device again; the computer comes back and its notes play
+wait 3500
+expect usbh 0
+usb plug
+wait 500
+midi 90 3C 64
+wait 60
+expect voices >0
+midi 80 3C 00
+wait 600
+# a device while a computer has the FM-1 (plat_usb_alive), else after 4 s a host looking for 4 s; a device (a keyboard)
+# kept; gone, back to a device after 4 s; the computer plugged in again is not interrupted
+wait 6000
+expect usbh 0
+# the computer's cable out: after 4 s the port is a host, looking
+usb unplug
+wait 4600
+expect usbh 1
+# nothing plugged in: after 4 s a device again
+wait 4000
+expect usbh 0
+# a keyboard plugged in during the next look: kept as long as it is there
+wait 4000
+expect usbh 1
+usbh plug Test_Keys_25
+wait 600
+expect usbh 2
+wait 9000
+expect usbh 2
+usbh midi 90 3C 64
+wait 60
+expect voices >0
+usbh midi 80 3C 00
+wait 600
+# unplugged: looking again, then (4 s) the computer's device again
+usbh unplug
+wait 5500
+expect usbh 0
+# the computer comes back: it stays a device
+usb plug
+wait 6000
 expect usbh 0
 midi 90 3C 64
 wait 60
 expect voices >0
 midi 80 3C 00
 wait 600
-# HOST again, then a restart: every boot is DEVICE (HOST never kept)
-spin K1 1
-wait 200
-expect usbh 1
+# a restart: a device (the phase is RAM)
 reboot
 wait 1500
 expect usbh 0
-expect usbh_mode 0
+expect usbh_auto 0

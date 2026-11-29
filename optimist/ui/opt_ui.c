@@ -431,8 +431,8 @@ void opt_ui_link_set(uint32_t v) { (void)v; }
 int32_t opt_ui_link(int eff) { (void)eff; return -1; }
 #endif
 #ifdef OPT_HAS_USBH
-int32_t opt_ui_usbh(void) { return (int32_t)usbh_mode(); }       /* SYSTEM > USB's MODE: 0 DEVICE, 1 HOST */
-void opt_ui_usbh_reboot(void) { usbh_want = 0; usbh_said = 0; }   /* (a restart: RAM cleared, MODE DEVICE) */
+int32_t opt_ui_usbh(void) { return (int32_t)usbh_auto_host; }    /* the port: 1 a host just now (automatic), 0 a computer's device */
+void opt_ui_usbh_reboot(void) { usbh_auto_host = 0; usbh_auto_t = 0; }   /* (a restart: RAM cleared, a device again) */
 #else
 int32_t opt_ui_usbh(void) { return -1; }                         /* (not built) */
 void opt_ui_usbh_reboot(void) {}

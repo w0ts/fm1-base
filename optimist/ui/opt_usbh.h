@@ -4,8 +4,10 @@
  * ui/optimist/op_project.c, which shows them with OPT_HAS_USBH) on fm1-base's (fm1.toml usb_host = true from
  * gen_optimist.py --conf; plat.h plat_usb_host, felucca-bsp's chip/usb_host.c: a USB-MIDI controller or synth, direct
  * or behind one powered hub; the FM-1 gives the port no power).
- *   the mode      usbh_set asks fm1-base (main loop); MODE shows what was asked, the DEVICE line what came of it.
- *                 Never kept: every boot is DEVICE (fm1-base's), so the FM-1 is never locked out of its computer
+ *   the mode      automatic, no setting (the User, 2026-11-29): the port stays a computer's device while a computer has set the FM-1
+ *                 up and the bus is not idle (plat_usb_alive), else after AUTO_DEV_MS it looks for a device as a host for AUTO_LOOK_MS (a
+ *                 device or a hub with one: kept, until it is gone that long), then is a device again (opt_usbh_poll); so the FM-1 is
+ *                 never locked out of its computer. Every boot starts as a device (fm1-base's)
  *   the device    plat_usb_host_state and _name (its product string; CONNECTED without one); NO MIDI / LOW SPEED from
  *                 plat_usb_host_msg (the last said, until the next change)
  *   MIDI in       the port's packets while it is a host are MSRC_USBH (core/opt_core.c opt_core_midi): the track
@@ -17,32 +19,34 @@
 #pragma once
 #if FELUCCA_USB_HOST
 #define OPT_HAS_USBH 1
-static uint8_t usbh_want;                       /* MODE: 0 DEVICE, 1 HOST (asked; not kept) */
-static uint8_t usbh_said;                       /* the last NO MIDI / LOW SPEED (USBH_MSG_*), 0: none */
-static uint32_t usbh_mode(void) { return usbh_want; }
-static void usbh_set(uint32_t on)
+#define AUTO_DEV_MS 4000u                       /* no computer this long (a device the whole time): look for a device as a host */
+#define AUTO_LOOK_MS 4000u                      /* ... and looking this long without one (a hub's enumeration takes a second or two) */
+static uint8_t usbh_auto_host;                  /* the port is a host just now */
+static uint32_t usbh_auto_t;                    /* when the phase began, or a computer / a device last showed */
+/* the port's phases, the main loop (app_loop) */
+void opt_usbh_poll(uint32_t now)
 {
-    usbh_want = (uint8_t)(on != 0u);
-    usbh_said = 0;
-    plat_usb_host((int)usbh_want);
-}
-/* the DEVICE line: its text and 1 when connected (green); main loop */
-static const char *usbh_device(uint32_t *ok)
-{
-    int m = plat_usb_host_msg(), st = plat_usb_host_state();
-    const char *nm;
-    if (m == USBH_MSG_NOMIDI || m == USBH_MSG_LOW)
-        usbh_said = (uint8_t)m;
-    else if (m != USBH_MSG_NONE)
-        usbh_said = 0;
-    *ok = st == USBH_CONNECTED;
-    if (st == USBH_CONNECTED) {
-        nm = plat_usb_host_name();
-        return nm[0] ? nm : "CONNECTED";
+    if (!usbh_auto_host) {
+        if (plat_usb_alive()) {                 /* a computer has the FM-1: stay its device, the wait starts again when it is gone */
+            usbh_auto_t = now;
+            return;
+        }
+        if (now - usbh_auto_t >= AUTO_DEV_MS) {
+            usbh_auto_host = 1;
+            usbh_auto_t = now;
+            plat_usb_host(1);
+        }
+        return;
     }
-    if (st == USBH_OFF)
-        return usbh_want ? "STARTING" : "NONE";
-    return usbh_said == USBH_MSG_NOMIDI ? "NO MIDI" : usbh_said == USBH_MSG_LOW ? "LOW SPEED" : "NONE";
+    if (plat_usb_host_state() == USBH_CONNECTED) {   /* a device (or a hub with one): stay a host, a lost one restarts the look */
+        usbh_auto_t = now;
+        return;
+    }
+    if (now - usbh_auto_t >= AUTO_LOOK_MS) {    /* nothing came: the computer's device again (it may be on its way in) */
+        usbh_auto_host = 0;
+        usbh_auto_t = now;
+        plat_usb_host(0);
+    }
 }
 /* the notes and pedals the port's input holds (channel x note; tick only), let go when its session ends */
 static uint32_t usbh_held[16][4];
@@ -75,6 +79,7 @@ static void usbh_tick_lost(uint32_t t)          /* the 1 kHz tick: a USB session
 }
 static uint32_t usbh_src(void) { return plat_usb_host_state() != USBH_OFF ? MSRC_USBH : MSRC_USB; }
 #else
+void opt_usbh_poll(uint32_t now) { (void)now; }
 #define usbh_tick_lost(t) ((void)0)
 #define usbh_note(pkt) ((void)0)
 #define usbh_src() MSRC_USB

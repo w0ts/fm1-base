@@ -176,6 +176,6 @@ int app_expect(const char *what, int *got);
 int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, const char *d);
 #define APP_HOST_FAILS
 int app_host_fails(void);
-/* what a "reboot" forgets that RAM would: SYSTEM > USB's MODE (ui/opt_usbh.h: never kept, every boot is DEVICE) */
+/* what a "reboot" forgets that RAM would: the port's automatic phase (ui/opt_usbh.h: every boot is a device) */
 #define APP_HOST_REBOOT
 void app_host_reboot(void);

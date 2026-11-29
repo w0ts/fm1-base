@@ -36,6 +36,7 @@ int opt_ed_frame(const uint8_t *p, uint32_t n);
 int opt_con_frame(const uint8_t *p, uint32_t n);         /* (ui/opt_console.h: a console line as SysEx; 1 = taken) */
 void opt_ed_poll(void);
 void opt_lp_poll(uint32_t now);               /* a Launchpad on the USB host (ui/opt_launchpad.h; nothing without LAUNCHPAD) */
+void opt_usbh_poll(uint32_t now);              /* USB MODE AUTO: the port a computer's device or a MIDI host (ui/opt_usbh.h; nothing without USB_HOST) */
 void opt_wifi_loop(void);                /* (ui/opt_wifi.h: the Wi-Fi page's mirrors, Link's clock; each main loop pass) */
 uint8_t *opt_wifi_store(void);           /* (ui/opt_wifi.h: the settings record's Wi-Fi field, fm1-base's record) */
 void opt_wifi_dirty(void);
@@ -84,8 +85,8 @@ int32_t opt_ui_oc(void);                                     /* the last render'
 void opt_ui_lights_set(uint32_t v);                          /* the host: that level set, as the menu's step does */
 void opt_ui_link_set(uint32_t v);                            /* the host: SYNC > LINK's stored value (0 OFF, 1 ON, 2 ON+S/S) */
 int32_t opt_ui_link(int eff);                                /* the host: the LINK in force (eff 1; MODE JANK turns OFF to ON) or the stored one (eff 0); -1 not built */
-int32_t opt_ui_usbh(void);                                   /* SYSTEM > USB's MODE (0 DEVICE, 1 HOST; -1 not built: USB_HOST) */
-void opt_ui_usbh_reboot(void);                               /* the host: a reboot, MODE DEVICE again (as RAM is cleared) */
+int32_t opt_ui_usbh(void);                                   /* the port: 1 a host just now (automatic), 0 a device; -1 not built (USB_HOST) */
+void opt_ui_usbh_reboot(void);                               /* the host: a reboot, a device again (as RAM is cleared) */
 #endif
 int32_t opt_ui_batt(void);                                   /* the battery's reading as SYSTEM > BATTERY has it */
 int32_t opt_ui_uad(uint32_t s);                              /* USB AUDIO's source s (0 MASTER): its channels (3: 1+2); -1 none */

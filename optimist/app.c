@@ -200,6 +200,7 @@ void app_loop(void)
     ann_tick(plat_ms());                         /* the reader's turn-rest and its going quiet (announce.c) */
     opt_ed_poll();
     opt_lp_poll(plat_ms());                      /* a Launchpad on the USB host (ui/opt_launchpad.h) */
+    opt_usbh_poll(plat_ms());                    /* USB MODE AUTO: the port a device or a host (ui/opt_usbh.h) */
     opt_wifi_loop();                             /* Wi-Fi: the page's mirrors of fm1-base's manager, Link's MIDI clock */
 }
 #ifdef APP_WIFI_STORE
@@ -335,7 +336,7 @@ int app_expect(const char *what, int *got)
         *got = (int)opt_ui_hp();
     else if (!strcmp(what, "oc"))              /* the output's correction (0 none, 1 SPK LOWCUT, 2 BASS+, 3 / 4 HP BASS) */
         *got = (int)opt_ui_oc();
-    else if (!strcmp(what, "usbh_mode"))       /* SYSTEM > USB's MODE: 0 DEVICE, 1 HOST (-1: no USB_HOST) */
+    else if (!strcmp(what, "usbh_auto"))       /* the port: 1 a host just now (automatic), 0 a device (-1: no USB_HOST) */
         *got = (int)opt_ui_usbh();
     else if (!strcmp(what, "panel_hits"))      /* Optimist's object sectors on OBJ_PANEL's 0xD8000..0xD9FFF */
         *got = (int)opt_st_panel_hits();
@@ -409,7 +410,7 @@ static int flash_load(const char *path, uint32_t *sectors)
 }
 
 int app_host_fails(void) { return (int)app_fails; }
-void app_host_reboot(void) { opt_ui_usbh_reboot(); }   /* (what RAM would forget: SYSTEM > USB's MODE) */
+void app_host_reboot(void) { opt_ui_usbh_reboot(); }   /* (what RAM would forget: the port's automatic phase) */
 
 int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, const char *d)
 {

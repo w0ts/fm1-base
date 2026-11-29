@@ -43,7 +43,9 @@
  *   out                          print the MIDI sent since the last "out" (and forget it; clocks not shown)
  *   expect_out PORT B0 B1 B2     check that this message went out to PORT since the last "out" (USB, BLE, BLE-DEV, USBH)
  *   expect_no_out PORT B0 B1 B2  check that it did not
- *   expect WHAT VALUE            check state: exit 1 on mismatch; VALUE "<N" / ">N" is a bound (WHAT data.ADDR: the
+ *   expect WHAT VALUE            check state: exit 1 on mismatch; VALUE "<N" / ">N" is a bound (WHAT: store_writes,
+ *                                store_tries, clocks_out, midi_out, usb_play_gain, usb_audio_full, usb_rec_frames,
+ *                                usb_play_frames, ... below; data.ADDR: the
  *                                flash's byte at ADDR, as plat_data reads it; -1 outside its windows)
  *   reboot                       re-run boot from the simulated flash (persistence test)
  *                                (the app's plat_restart does the same, at the end of its millisecond; expect restarts)
@@ -1735,6 +1737,9 @@ uint32_t plat_cpu_pct(void) { return cpu_pct; }
 #ifdef APP_CPU_KHZ
 uint32_t plat_cpu_khz(void) { return 0; }        /* (no clock to speak of: the host's) */
 #endif
+#ifdef APP_CPU_396
+int plat_cpu_396(void) { return 0; }             /* (the simulator: the stock clock, whatever the app chose) */
+#endif
 static void ds_fill(ds_rec_t *r)                    /* what the simulator has of main_fm1.c's counters (the rest 0) */
 {
     r->up_s = (now_ms - hcr_boot_ms) / 1000u, r->halves = hds_halves;
@@ -2148,13 +2153,19 @@ static int sim_backup(const char *path)
 static int sim_restore_image(size_t n)            /* sim_img's n bytes: 0, or backup.c's RS_E_*: 10 playing, 3 the head, 4..6 damaged */
 {
     size_t pos = 16;
+    const uint32_t ver = (uint32_t)(sim_img[4] | sim_img[5] << 8);
+    const int nf = n >= 16u ? sim_img[6] | sim_img[7] << 8 : 0;   /* (an older version's: the list's first nf; backup.c) */
+#ifndef APP_BACKUP_VERSION_MIN
+#define APP_BACKUP_VERSION_MIN APP_BACKUP_VERSION
+#endif
     if (app_backup_playing())
         return 10;                                /* STOP FIRST */
-    if (n < 16u + (size_t)SIM_NOBJ * 8u + 4u || sim_rd32(sim_img) != APP_BACKUP_MAGIC ||
-        (uint32_t)(sim_img[4] | sim_img[5] << 8) != APP_BACKUP_VERSION || sim_img[6] != SIM_NOBJ ||
+    if (n < 16u + (size_t)nf * 8u + 4u || sim_rd32(sim_img) != APP_BACKUP_MAGIC ||
+        (ver == APP_BACKUP_VERSION ? nf != SIM_NOBJ : ver < APP_BACKUP_VERSION_MIN || ver > APP_BACKUP_VERSION ||
+                                                      nf < 1 || nf > SIM_NOBJ) ||
         sim_rd32(sim_img + 12) != sim_crc32(0, sim_img, 12))
         return 3;
-    for (int i = 0; i < SIM_NOBJ; i++) {          /* all checked before anything changes */
+    for (int i = 0; i < nf; i++) {                /* all checked before anything changes */
         const uint8_t *r = sim_img + pos;
         uint32_t len = r[2] | r[3] << 8;
         if (pos + 8 + len + 4 > n || (uint32_t)(r[0] | r[1] << 8) != sim_objs[i] || len > PLAT_STORE_MAX)
@@ -2168,7 +2179,11 @@ static int sim_restore_image(size_t n)            /* sim_img's n bytes: 0, or ba
     pos = 16;
     for (int i = 0; i < SIM_NOBJ; i++) {
         const uint8_t *r = sim_img + pos;
-        uint32_t o = sim_objs[i], len = r[2] | r[3] << 8;
+        uint32_t o = sim_objs[i], len = i < nf ? (uint32_t)(r[2] | r[3] << 8) : 0u;   /* (past an older image's: none) */
+        if (i >= nf) {
+            store_len[o] = -1;
+            continue;
+        }
         memcpy(store[o], r + 8, len);
         store_len[o] = len ? (int)len : -1;       /* (an empty object: none, as storage.c's st_load) */
         pos += 8 + len;
@@ -2555,13 +2570,6 @@ static void sim_render(int32_t *blk)            /* one APP_BLOCK-frame block, as
     }
     app_render(blk, APP_BLOCK, uac_full ? 4096u : APP_GAIN(master));
     uac_in_now = 0;
-    if (FM1B_UAC_OUT && usb_play_buf && !uac_route) {   /* the computer's audio at MASTER and plat_usb_play_gain, as uac_mix.h (routed: the app had it) */
-        static int32_t pl[2 * APP_BLOCK];
-        const float g = (float)(uac_full ? 4096u : master * master >> 12) * (float)usb_play_q12 * (1.0f / (4096.0f * 4096.0f));
-        if (usb_play_take(pl, APP_BLOCK))
-            for (k = 0; k < 2u * APP_BLOCK; k++)
-                blk[k] += (int32_t)((float)pl[k] * g);
-    }
 #if HOST_USB_CH
     usb_ch_master(blk);
     if (uwav) {
@@ -2585,6 +2593,14 @@ static void sim_render(int32_t *blk)            /* one APP_BLOCK-frame block, as
 #else
         usb_rec_put(blk, APP_BLOCK);
 #endif
+    }
+    if (FM1B_UAC_OUT && usb_play_buf && !uac_route) {   /* the computer's audio at MASTER (routed: the app had it) and plat_usb_play_gain, after the USB
+                                                 * recording took the app alone, as uac_mix.h (MASTER below with USB audio full) */
+        static int32_t pl[2 * APP_BLOCK];
+        const float g = (float)(uac_full ? 4096u : master * master >> 12) * (float)usb_play_q12 * (1.0f / (4096.0f * 4096.0f));
+        if (usb_play_take(pl, APP_BLOCK))
+            for (k = 0; k < 2u * APP_BLOCK; k++)
+                blk[k] += (int32_t)((float)pl[k] * g);
     }
     {   /* (the USB audio input took it at full level) the speaker: MASTER, slid from the last block's (uac_mix.h) */
         static float last = -1.0f;

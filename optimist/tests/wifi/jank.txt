@@ -19,12 +19,12 @@ expect link_stored 0
 expect link_eff 1
 expect link_peers 1
 expect peer_peers 1
-# the page: MODE JANK, GROUP, STATE (HEARD 1, in turns the signal, RETRY, LOST: K4 holds a turn), LINK PEERS
+# the page SYSTEM > JANK: the switch, GROUP, LINK PEERS, STATE (HEARD 1, in turns the signal, RETRY, LOST: K4 holds a turn), LINK PEERS
 tap GLO
 wait 100
 tap GLO
 wait 100
-spin SELECT 3
+spin SELECT 4                                           # (BT MIDI, BT AUDIO, WI-FI, then JANK: its own page)
 wait 300
 cells
 shot jank-page-0.png

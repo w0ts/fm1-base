@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# WI-FI and JANK both ON (docs/netsplit.md in jank, stage 2): the FM-1 joined to a router on channel 6, JANK switched ON beside it. The group follows
+# the router's channel, the router link and Link on it are not touched, JANK waits while WI-FI is not joined, and the own network excludes JANK.
+# (The simulated air holds a router or a group, not both: what the group's frames do on the air is host-tested in tests/wifi/wifi_apd_test.c.)
+wait 1500
+master 2048
+wait 100
+wifi_net HOSTNET password1 6
+link_peer 133
+wifi mode AUTO
+wait 3500
+wifi join HOSTNET password1
+wait 9000
+expect wifi_state 5
+expect wifi_ip_last 2
+expect link_peers 1
+expect jank_on 0
+# JANK ON beside the joined station
+wifi jank on
+wait 2000
+expect jank_on 1
+expect jank_why 0
+expect jank_ch 6
+expect jank_locked 1
+expect wifi_state 5
+expect wifi_ip_last 2
+expect link_peers 1
+expect wifi_ch 6
+# the router leaves: JANK waits (no scan or sweep of its own), the station's manager looks for the router again
+wifi leave
+wait 1500
+expect jank_on 1
+expect jank_why 1
+expect jank_locked 0
+# JANK OFF, WI-FI stays; then JANK ON with WI-FI OFF is JANK alone
+wifi jank off
+wait 500
+expect jank_on 0
+expect jank_why 0
+# the own network excludes JANK
+wifi jank on
+wifi mode AP
+wait 500
+expect jank_on 0
+wifi jank on
+expect jank_on 0

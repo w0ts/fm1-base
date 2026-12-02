@@ -93,6 +93,7 @@ run_wifi() {                        # the dev profile with Wi-Fi + Link (profile
     $H/optimist_host optimist/tests/note.txt $H
     $H/optimist_host optimist/tests/wifi/wifi.txt $H
     $H/optimist_host optimist/tests/wifi/jank.txt $H     # MODE JANK: another FM-1 heard with no access point, Link forced on
+    $H/optimist_host optimist/tests/wifi/both.txt $H     # WI-FI and JANK both ON: the group beside the joined station, on the router's channel
     unset OPT_PROFILE
 }
 

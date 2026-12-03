@@ -10,11 +10,10 @@
  *            at boot before USB starts (unet_boot) and when it is turned. Switching drops the FM-1 off USB for about a
  *            second. A record without it reads OFF. The old NETWORK setting (the settings word's bit 31, until 2026-12-02)
  *            is read once: ON there is ON here (unet_boot), and the bit is not written again
- *   STATE    OFF, WAITING FOR PC (no computer's adapter up yet), the FM-1's address on the cable (169.254.x.y), or a reason the
- *            cable carries nothing yet: NO WI-FI YET (WI-FI is ON but not joined: the cable joins once the router leg is up),
- *            AP MODE (MODE AP: the FM-1 is the access point). With WI-FI ON and joined the cable is a leg of the one Link
- *            node beside the router's, and with JANK ON too the group's air is the same leg (docs/netsplit.md, decision 1;
- *            the User, 2026-12-02): STATE shows the address on the cable, nothing excludes WI-FI
+ *   STATE    OFF, WAITING FOR PC (no computer's adapter up yet), or the FM-1's address on the cable (169.254.x.y). The cable runs
+ *            whatever the Wi-Fi does (the User, 2026-12-03): with WI-FI ON (a station, joined or not, or the access point) it is a leg
+ *            of its own beside the Wi-Fi's, one Link node with an address on each, and with JANK ON beside a router the group's air is
+ *            the same leg (docs/netsplit.md, decision 1; the User, 2026-12-02)
  * Included by ui/opt_ui.c before Optimist's UI. */
 #pragma once
 #if FM1B_USB_NET
@@ -33,17 +32,7 @@ static void unet_boot(void)                     /* after settings_init, before f
     unet_keep = 0;
     plat_usb_net_present(plat_usb_net_on());    /* (the switch as kept: the adapter presented or not before the computer looks) */
 }
-static uint32_t unet_own_net(void)              /* MODE AP: the FM-1 is the access point, the cable carries nothing */
-{
-    int m = plat_wifi_get_mode();
-    return m == WIFI_MODE_AP || m == WIFI_MODE_AP_MAN;
-}
-static uint32_t unet_no_router(void)            /* a station not joined yet: the second leg comes with the router leg */
-{
-    int m = plat_wifi_get_mode();
-    return (m == WIFI_MODE_AUTO || m == WIFI_MODE_MAN) && !plat_wifi_addr();
-}
-/* the STATE line: its text, 1 when the cable carries the FM-1's address (green), 2 when it waits for a reason (amber); main loop */
+/* the STATE line: its text, 1 when the cable carries the FM-1's address (green); main loop */
 static const char *unet_state(uint32_t *ok)
 {
     static char s[16];
@@ -52,14 +41,6 @@ static const char *unet_state(uint32_t *ok)
     *ok = 0;
     if (!unet_sw() || st <= USB_NET_OFF)
         return "OFF";
-    if (unet_own_net()) {
-        *ok = 2;
-        return "AP MODE";
-    }
-    if (unet_no_router()) {
-        *ok = 2;
-        return "NO WI-FI YET";
-    }
     if (st == USB_NET_WAIT || !a)
         return "WAITING FOR PC";
     for (i = 0; i < 4u; i++) {                  /* a.b.c.d */

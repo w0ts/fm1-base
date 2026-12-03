@@ -12,7 +12,7 @@
  *            is read once: ON there is ON here (unet_boot), and the bit is not written again
  *   STATE    OFF, WAITING FOR PC (no computer's adapter up yet), the FM-1's address on the cable (169.254.x.y), or a reason the
  *            cable carries nothing yet: NO WI-FI YET (WI-FI is ON but not joined: the cable joins once the router leg is up),
- *            OWN NETWORK (MODE AP: the FM-1 is the access point). With WI-FI ON and joined the cable is a leg of the one Link
+ *            AP MODE (MODE AP: the FM-1 is the access point). With WI-FI ON and joined the cable is a leg of the one Link
  *            node beside the router's, and with JANK ON too the group's air is the same leg (docs/netsplit.md, decision 1;
  *            the User, 2026-12-02): STATE shows the address on the cable, nothing excludes WI-FI
  * Included by ui/opt_ui.c before Optimist's UI. */
@@ -54,7 +54,7 @@ static const char *unet_state(uint32_t *ok)
         return "OFF";
     if (unet_own_net()) {
         *ok = 2;
-        return "OWN NETWORK";
+        return "AP MODE";
     }
     if (unet_no_router()) {
         *ok = 2;

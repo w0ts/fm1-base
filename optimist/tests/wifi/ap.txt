@@ -16,7 +16,7 @@ tap GLO
 wait 100
 spin SELECT 3                                           # (BT MIDI, BT AUDIO, then WI-FI: Bluetooth and Wi-Fi first since 2026-11-03, General after)
 wait 100
-# MODE AP AUTO (OFF, SETUP, ROUTER, OWN NET MAN, OWN NET; the last turn stops at the end): no typed key
+# MODE AP AUTO (OFF, MAN, AUTO, AP MAN, AP AUTO; the last turn stops at the end): no typed key
 spin K1 1
 wait 100
 spin K1 1

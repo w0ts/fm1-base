@@ -84,6 +84,9 @@ void app_wifi_store_dirty(void);
  * DEVICE line names the device by its product string (plat_usb_host_name; ui/opt_usbh.h) */
 #if defined(FM1B_USB_HOST) && FM1B_USB_HOST
 #define APP_USB_HOST_NAME
+#if defined(FM1B_USB_HOST_DEVS) && FM1B_USB_HOST_DEVS == 2   /* (fm1.toml usb_host_devs: gen_optimist.py, LAUNCHPAD_DN2) */
+#define APP_USB_HOST_DEVS 2                      /* a Launchpad and a Digitone II on the hub at once (ui/opt_launchpad.h) */
+#endif
 #endif
 #define APP_BLE_AT_BOOT (opt_ble_at_boot() != 0)
 int opt_ble_at_boot(void);

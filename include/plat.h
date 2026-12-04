@@ -163,6 +163,21 @@ int plat_usb_lost(void);
  * APP_USB_HOST_NAME (below): felucca-bsp's FELUCCA_USB_HOST_NAME reads it at the connection (another app's image stays
  * as it was, byte for byte). Main loop */
 const char *plat_usb_host_name(void);
+/* APP_USB_HOST_DEVS 2 (with APP_USB_HOST_NAME): two devices behind the hub at once, a controller and a synth
+ * (felucca-bsp's FELUCCA_USB_HOST_DEVS: they take turns on the port). plat_usb_host_name / _raw / _rx above speak of
+ * device 0; these name either: _dev_up(i) 1 while device i runs; _dev_name its product string ("" when not up);
+ * _dev_raw / _dev_rx as plat_usb_host_raw / _rx for device i; _dev_tx one event packet to device i alone (0 = not up or
+ * its ring full; _dev_room the packets free: send a SysEx whole or not at all); plat_usb_host_midi_to(i): TO_USB (the
+ * app's MIDI output: notes, the clock) goes to device i only; _dev_counts(i, c): c[0] turns, c[1] NAK limits reached,
+ * c[2] cut requests, c[3] packets in (a diagnostic page). Main loop */
+int plat_usb_host_dev_up(int i);
+const char *plat_usb_host_dev_name(int i);
+void plat_usb_host_dev_raw(int i, int on);
+int plat_usb_host_dev_rx(int i, uint32_t *pkt);
+int plat_usb_host_dev_room(int i);
+int plat_usb_host_dev_tx(int i, uint32_t pkt);
+void plat_usb_host_midi_to(int i);
+void plat_usb_host_dev_counts(int i, uint32_t c[4]);
 uint32_t plat_midi_count(int port, int out);   /* messages through port PORT_* since the start (out: sent), real-time (clock...) left out */
 uint32_t plat_midi_ago(int port, int out);     /* ms since the last one (0xFFFFFFFF: none yet) */
 
@@ -1109,6 +1124,7 @@ int app_stats_quiet(void);
  *                   than APP_SYSEX's (640 bytes between F0 and F7; a DX7 bank is 4104). In the USB interrupt: keep it short
  *   APP_USB_CMD     void app_usb_cmd(const uint8_t *d, uint32_t n)   a frame in the update's framing (above). Main loop
  *   APP_USB_HOST_NAME (no function) plat_usb_host_name is built (the USB host reads the device's product string)
+ *   APP_USB_HOST_DEVS 2 (no function) two hosted devices at once (plat_usb_host_dev_*; needs APP_USB_HOST_NAME)
  *   APP_REDRAW      void app_redraw(void)        draw the whole screen again at the next frame (the mirror lost a part)
  *   APP_MIRROR_ROW  const uint16_t *app_mirror_row(uint32_t y)   row y of what the screen shows, 240 pixels as lcd_blit
  *                   takes them (the panel's byte order), valid until the next call: the mirror sends a part it lost

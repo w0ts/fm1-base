@@ -468,6 +468,17 @@ int plat_usb_host_rx(uint32_t *pkt)
     *pkt = uhs.raw_q[uhs.raw_r++ % 64u];
     return 1;
 }
+#ifdef APP_USB_HOST_DEVS
+/* two hosted devices: the simulation hosts one (device 0, the script's "usbh" device); device 1 never comes */
+int plat_usb_host_dev_up(int i) { return !i && plat_usb_host_state() == USBH_CONNECTED; }
+const char *plat_usb_host_dev_name(int i) { return !i ? plat_usb_host_name() : ""; }
+void plat_usb_host_dev_raw(int i, int on) { if (!i) plat_usb_host_raw(on); }
+int plat_usb_host_dev_rx(int i, uint32_t *pkt) { return !i && plat_usb_host_rx(pkt); }
+int plat_usb_host_dev_room(int i) { return !i ? (int)plat_midi_out_room(TO_USB) : 0; }
+int plat_usb_host_dev_tx(int i, uint32_t pkt) { if (i || !plat_midi_out_room(TO_USB)) return 0; plat_midi_send(pkt, TO_USB); return 1; }
+void plat_usb_host_midi_to(int i) { (void)i; }
+void plat_usb_host_dev_counts(int i, uint32_t c[4]) { (void)i; c[0] = c[1] = c[2] = c[3] = 0; }
+#endif
 static void usbh_in_pkt(uint32_t p)             /* a packet from the device: raw to the app, else the MIDI input (cable 0) */
 {
     if (uhs.raw) {

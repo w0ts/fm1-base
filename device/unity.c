@@ -238,6 +238,9 @@ static volatile uint32_t fm1_ms;  /* milliseconds since boot (TIMER4-based, TIME
 #if defined APP_USB_HOST_NAME && FM1B_USB_HOST
 #define FELUCCA_USB_HOST_NAME 1      /* the device's product string (plat_usb_host_name) */
 #endif
+#if defined APP_USB_HOST_DEVS && FM1B_USB_HOST
+#define FELUCCA_USB_HOST_DEVS APP_USB_HOST_DEVS   /* two devices at once (plat_usb_host_dev_*: fm1.toml usb_host_devs) */
+#endif
 #ifndef FM1B_MSC
 #define FM1B_MSC 0
 #endif

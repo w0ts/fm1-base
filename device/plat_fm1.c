@@ -194,22 +194,49 @@ static volatile uint8_t in_tick;
 #include "plat_lock.c"
 #ifdef APP_SYSEX
 /* (built for an app that talks SysEx, APP_SYSEX: another's image stays as it was, byte for byte) */
-int plat_sysex_send(const uint8_t *frame, uint32_t n) { return usb.config ? ota_wire_send(frame, n) : -1; }
+#if FM1B_NET_SYSEX
+#include "net_sysex.c"                          /* the app's SysEx over the Wi-Fi (nx_on: a peer, no computer on USB) */
+#define NX_ON() nx_on()
+#else
+#define NX_ON() 0
+#endif
+int plat_sysex_send(const uint8_t *frame, uint32_t n)
+{
+#if FM1B_NET_SYSEX
+    if (NX_ON())
+        return nx_out(frame, n) | nx_flush();
+#endif
+    return usb.config ? ota_wire_send(frame, n) : -1;
+}
 uint32_t plat_sysex_room(void)
 {
+    if (NX_ON())
+        return 600u;                            /* (the peer's datagrams: no ring to wait for) */
     return !usb.config || usb.suspended || sx_busy ? 0u : (SXQ - (so_w - so_r)) * 3u;   /* (3 bytes a USB-MIDI packet) */
 }
-uint32_t plat_sysex_queued(void) { return (so_w - so_r) * 3u; }
-uint32_t plat_usb_session(void) { return usb.config ? usb.resets + 1u : 0u; }   /* (usb.c counts the bus resets) */
+uint32_t plat_sysex_queued(void) { return NX_ON() ? 0u : (so_w - so_r) * 3u; }
+uint32_t plat_usb_session(void)                 /* (usb.c counts the bus resets; a network peer's sessions apart from them) */
+{
+#if FM1B_NET_SYSEX
+    if (NX_ON())
+        return 0x80000000u | nx.session;
+#endif
+    return usb.config ? usb.resets + 1u : 0u;
+}
 int plat_usb_alive(void) { return usb.config && !usb.suspended; }   /* (usb.config stays set when the cable is pulled; usb.suspended says the bus went idle) */
 /* a stream: usb.c's SysEx ring held (sx_busy: ep1_tx sends no note, ann_wire_send waits) from begin to end, a USB-MIDI
  * packet into it each 3 bytes (CIN 4: more follow; 5..7: the last, with F7) */
 static struct {
-    uint8_t on, cut, k, acc[3];
+    uint8_t on, cut, k, acc[3], net;            /* net: the stream goes to the network peer (net_sysex.c) */
     uint32_t ms, held;                          /* the last begin or put (fm1_ms); streams let go (plat_sysex_hold) */
 } sxs;
 int plat_sysex_begin(void)
 {
+    sxs.net = (uint8_t)NX_ON();
+    if (sxs.net) {
+        sxs.on = 1, sxs.cut = 0, sxs.k = 0, sxs.ms = fm1_ms;
+        return 0;
+    }
     if (!usb.config || sx_busy)
         return -1;
     sx_busy = 1;
@@ -246,6 +273,13 @@ int plat_sysex_put(const uint8_t *p, uint32_t n)
     if (!sxs.on || sxs.cut)
         return -1;
     sxs.ms = fm1_ms;
+#if FM1B_NET_SYSEX
+    if (sxs.net) {
+        if (nx_out(p, n))
+            sxs.cut = 1;
+        return sxs.cut ? -1 : 0;
+    }
+#endif
     for (i = 0; i < n; i++) {
         if (sxs.k == 3u && sxs_pkt(4u)) {       /* (a full packet goes when the next byte comes: the last carries F7) */
             sxs.cut = 1;
@@ -258,6 +292,13 @@ int plat_sysex_put(const uint8_t *p, uint32_t n)
 int plat_sysex_end(void)
 {
     int rc = -1;
+#if FM1B_NET_SYSEX
+    if (sxs.net) {
+        rc = sxs.on && !sxs.cut ? nx_flush() : (nx_flush(), -1);
+        sxs.on = 0, sxs.net = 0;
+        return rc;
+    }
+#endif
     if (sxs.on && !sxs.cut && sxs.k) {
         if (sxs.k < 3u)
             sxs.acc[2] = 0;
@@ -494,6 +535,11 @@ void plat_midi_out(uint32_t pkt) { plat_midi_send(pkt, TO_USB); }
 int plat_midi_rt(uint32_t pkt)                    /* the TIMER5 tick only (app_tick_fast): EP1 at once (felucca-bsp usb_midi_rt) */
 {
     midi_counted(PORT_USB, 1, pkt);
+#if FELUCCA_USB_HOST
+    if (usb_host_active())                        /* the port a host: to the hosted synth, through the out ring (the
+                                                   * real-time path is the computer's EP1 only) */
+        return midi_out_try(pkt);
+#endif
     return usb_midi_rt(pkt);
 }
 #endif
@@ -523,6 +569,27 @@ int plat_usb_lost(void)
 const char *plat_usb_host_name(void) { return usb_host_name(); }
 #else
 const char *plat_usb_host_name(void) { return ""; }
+#endif
+#endif
+#ifdef APP_USB_HOST_DEVS
+#if FELUCCA_USB_HOST && FELUCCA_USB_HOST_DEVS > 1
+int plat_usb_host_dev_up(int i) { return i >= 0 && (int)usb_host_dev_up((uint32_t)i); }
+const char *plat_usb_host_dev_name(int i) { return i >= 0 ? usb_host_name_dev((uint32_t)i) : ""; }
+void plat_usb_host_dev_raw(int i, int on) { if (i >= 0) usb_host_raw_dev((uint32_t)i, (uint32_t)(on != 0)); }
+int plat_usb_host_dev_rx(int i, uint32_t *pkt) { return i >= 0 && usb_host_rx_dev((uint32_t)i, pkt); }
+int plat_usb_host_dev_room(int i) { return i >= 0 ? (int)usb_host_tx_room((uint32_t)i) : 0; }
+int plat_usb_host_dev_tx(int i, uint32_t pkt) { return i >= 0 && usb_host_tx_dev((uint32_t)i, pkt); }
+void plat_usb_host_midi_to(int i) { if (i >= 0) usb_host_midi_to((uint32_t)i); }
+void plat_usb_host_dev_counts(int i, uint32_t c[4]) { usb_host_dev_counts((uint32_t)(i < 0 ? 0 : i), &c[0], &c[1], &c[2], &c[3]); }
+#else                                             /* (one device: device 0 is plat_usb_host_*, there is no device 1) */
+int plat_usb_host_dev_up(int i) { return !i && plat_usb_host_state() == USBH_CONNECTED; }
+const char *plat_usb_host_dev_name(int i) { return !i ? plat_usb_host_name() : ""; }
+void plat_usb_host_dev_raw(int i, int on) { if (!i) plat_usb_host_raw(on); }
+int plat_usb_host_dev_rx(int i, uint32_t *pkt) { return !i && plat_usb_host_rx(pkt); }
+int plat_usb_host_dev_room(int i) { return !i ? (int)plat_midi_out_room(TO_USB) : 0; }
+int plat_usb_host_dev_tx(int i, uint32_t pkt) { if (i || !plat_midi_out_room(TO_USB)) return 0; plat_midi_send(pkt, TO_USB); return 1; }
+void plat_usb_host_midi_to(int i) { (void)i; }
+void plat_usb_host_dev_counts(int i, uint32_t c[4]) { (void)i; c[0] = c[1] = c[2] = c[3] = 0; }
 #endif
 #endif
 

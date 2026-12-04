@@ -408,6 +408,14 @@ void opt_ui_clock_out(uint32_t on)
     (void)on;
 #endif
 }
+void opt_ui_clock_host(uint32_t on)               /* a synth on the USB host: CLOCK OUT to USB meanwhile (clock_out.c clko_host) */
+{
+#if FELUCCA_MIDI_CLKOUT
+    clko_host = (uint8_t)(on != 0);
+#else
+    (void)on;
+#endif
+}
 int32_t opt_ui_guard(void)
 {
 #if FELUCCA_CPU_GUARD

@@ -75,6 +75,7 @@ void opt_ui_ins(uint32_t track, uint32_t slot, uint32_t type);   /* insert type 
 int32_t opt_ui_fxi(uint32_t track, uint32_t slot);           /* its instance (fxi.c FXI_*: 0 none, 1 OK, 2 WAIT, 3 FULL) */
 int32_t opt_ui_beat(void);                                   /* the transport's beat (core.h clk_beat) */
 void opt_ui_clock_out(uint32_t on);                          /* the HOME menu's CLOCK OUT */
+void opt_ui_clock_host(uint32_t on);                         /* a synth on the USB host: the clock to USB meanwhile */
 int32_t opt_ui_guard(void);                                  /* the CPU guard's level (cpuguard.h CG_L_*; -1 not built) */
 uint32_t opt_ui_drops(void);                                 /* late halves since power-on (overload.h ovl.drops) */
 #ifdef PLAT_HOST

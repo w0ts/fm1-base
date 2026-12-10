@@ -18,6 +18,7 @@ static struct {
     uint8_t *img;                       /* sectors x 512 */
     uint32_t sectors;
     int hc, v2, absent, dma_bad, flip_next, stuck;   /* stuck: DO held low, nothing heard (a wedged card) */
+    int tok_next;                       /* the next n blocks read come as an error token (0x01: a card error) */
     int wflip_next, rej12;              /* the next n written blocks arrive damaged; the next n CMD12s refused (the
                                          * stream goes on) */
     uint32_t wflips;                    /* written blocks damaged so far (their CRC16 refused on purpose) */
@@ -96,6 +97,13 @@ static void sdm_block(const uint8_t *d, int n)  /* a data block out: token, data
 
 static void sdm_read_next(void)
 {
+    if (sdm.tok_next > 0) {
+        sdm.tok_next--;
+        sdm_put(0xFF);
+        sdm_put(0x01);                  /* an error token: the card's own error */
+        sdm.phase = SDM_IDLE;
+        return;
+    }
     if (sdm.addr >= sdm.sectors) {
         sdm_put(0x08);                  /* an error token: out of range */
         sdm.phase = SDM_IDLE;
@@ -374,14 +382,42 @@ static int fm1_sd_dma_ok(const void *p) { return !((uintptr_t)p & 3u); }
 /* the DMA left running: done at once here (the order of the bytes on the wire is what matters) */
 static void fm1_sd_rx_start(void *p, uint32_t n) { fm1_sd_rx(p, n); }
 static void fm1_sd_tx_start(const void *p, uint32_t n) { fm1_sd_tx(p, n); }
-static int fm1_sd_dma_done(void) { return 1; }
-static int fm1_sd_dma_end(uint32_t n) { (void)n; return 0; }
-/* the interrupt-driven receive (device/sd_ahead.h): the bytes at once, the interrupt left pending for the test to run */
-static int sdm_irq_pending;
-static void fm1_sd_rx_irq_start(void *p, uint32_t n)
+/* the interrupt-driven receive (device/sd_ahead.h), as the FM-1 does it: started, in flight until the test's interrupt
+ * step finishes it (sdm_dma_finish: the bytes in, the interrupt pending) or it is polled a few times (fm1_sd_dma_done);
+ * a transfer cut short by a new start or a stop has clocked half its bytes; a pending interrupt stays latched across a
+ * stop, until taken (the step clears it as the interrupt is entered) */
+static int sdm_irq_pending, sdm_dma_busy;
+static void *sdm_dma_p;
+static uint32_t sdm_dma_n, sdm_dma_polls;
+static void sdm_dma_cut(void)
 {
-    fm1_sd_rx(p, n);
+    static uint8_t lost[520];
+    if (sdm_dma_busy)
+        fm1_sd_rx(lost, sdm_dma_n / 2u);
+    sdm_dma_busy = 0;
+}
+static void sdm_dma_finish(void)
+{
+    if (!sdm_dma_busy)
+        return;
+    sdm_dma_busy = 0;
+    fm1_sd_rx(sdm_dma_p, sdm_dma_n);
     sdm_irq_pending = 1;
 }
-static void fm1_sd_rx_irq_ack(void) { sdm_irq_pending = 0; }
-static void fm1_sd_rx_irq_stop(void) { sdm_irq_pending = 0; }
+static int fm1_sd_dma_done(void)
+{
+    if (sdm_dma_busy && ++sdm_dma_polls >= 3u)
+        sdm_dma_finish();
+    return !sdm_dma_busy;
+}
+static int fm1_sd_dma_end(uint32_t n) { (void)n; return 0; }
+static void fm1_sd_rx_irq_start(void *p, uint32_t n)
+{
+    sdm_dma_cut();
+    sdm_dma_busy = 1;
+    sdm_dma_p = p;
+    sdm_dma_n = n;
+    sdm_dma_polls = 0;
+}
+static void fm1_sd_rx_irq_ack(void) {}
+static void fm1_sd_rx_irq_stop(void) { sdm_dma_cut(); }

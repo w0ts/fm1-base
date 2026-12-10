@@ -54,6 +54,7 @@ static int bta_frame(const uint8_t *p, uint32_t n);
 #if FM1B_BLE_OWN && FM1B_BLE_CENTRAL
 static int dev_frame(const uint8_t *p, uint32_t n);   /* bt_own_central.c */
 #endif
+#include "batt_filter.h"                           /* the battery's slow average (plat_battery_raw) */
 #include "update_begin.h"                          /* the app's stop before an update, PLAT_UPDATE_BEGIN_MS at most */
 #if FM1B_BT_AUDIO
 static volatile uint8_t bta_streamed;               /* the last render went to Bluetooth (plat_bta_streams) */
@@ -236,7 +237,8 @@ static int data_erase(uint32_t off)
 
 /* ------------------------------------------------------------ timer --- */
 static uint8_t usb_due;
-static uint32_t t5_gap_max, t5_late, t5_run_max;                /* the longest gap between ticks (us), and gaps over 3 ticks
+static uint32_t t5_gap_max, t5_late, t5_run_max, t5_gap_pc;   /* (t5_gap_pc: where the longest gap ended, the code the
+                                                     * tick interrupted: just past what held the interrupts off) */                /* the longest gap between ticks (us), and gaps over 3 ticks
                                                      * (300 us at 10 kHz): the key and light scan held up (the log reads and clears) */
 void fm1_timer5_irq(void)
 {
@@ -245,8 +247,10 @@ void fm1_timer5_irq(void)
     {
         uint32_t now = fm1_ticks(), gap = (now - t5_prev) / FM1_TICKS_PER_US;
         if (t5_prev) {
-            if (gap > t5_gap_max)
+            if (gap > t5_gap_max) {
                 t5_gap_max = gap;
+                t5_gap_pc = fm1_reti();
+            }
             if (gap > FM1B_T5_LATE_US)
                 t5_late++;
         }
@@ -265,6 +269,9 @@ void fm1_timer5_irq(void)
 #endif
         t5_prev = now;
     }
+#if FM1B_BACKLIGHT
+    bl_tick();                                      /* the backlight's brightness (plat_fm1.c plat_backlight) */
+#endif
     fm1b_dbg.timer_irqs++;
     if (fm1b_dbg.in_audio)
         fm1b_dbg.nested++;
@@ -275,7 +282,12 @@ void fm1_timer5_irq(void)
     /* 2 kHz (2.5 at input_hz 5000): all USB SIE traffic lives here. This ISR now nests into the audio render (so the key
      * matrix keeps its rhythm, below); USB shares the MIDI queues with the audio ISR, so a poll that
      * falls inside the render waits for the first tick outside it, as it did before the nesting. */
-    if (sub % FM1B_T5_USB_DIV == 0u) {
+    static uint32_t usb_t;                          /* (when USB was last due) */
+    const uint32_t t_usb = fm1_ticks();
+    if (sub % FM1B_T5_USB_DIV == 0u || t_usb - usb_t >= 500u * FM1_TICKS_PER_US) {   /* (or 0.5 ms on: ticks held up
+                                                     * by a flash window come as one, and every 5th of them was 2 ms
+                                                     * and more apart, USB audio's packets missed, 2026-12-08) */
+        usb_t = t_usb;
         usb_due = 1;
 #if FELUCCA_UAC && FELUCCA_UAC_CH == 2
         /* the USB audio stream cannot wait for the render (one packet per 1 ms frame, a render takes
@@ -598,9 +610,9 @@ static int log_frame(const uint8_t *p, uint32_t n)
     if (n < 3u || p[0] != 0x7Du || p[1] != 0x4Cu || p[2] != 0x47u)
         return 0;
     if (fm1_crash.magic == FM1_CRASH_MAGIC) {
-        const uint32_t v[6] = {fm1_crash.count, fm1_crash.vec, fm1_crash.pc, fm1_crash.rets, fm1_crash.sp,
-                               fm1_crash.uptime_ms};
-        static const char *const L[6] = {"crash n ", " vec ", " pc ", " rets ", " sp ", " ms "};
+        const uint32_t v[9] = {fm1_crash.count, fm1_crash.vec, fm1_crash.pc, fm1_crash.rets, fm1_crash.sp,
+                               fm1_crash.uptime_ms, fm1_crash.emu, fm1_crash.dbg, fm1_crash.psr};
+        static const char *const L[9] = {"crash n ", " vec ", " pc ", " rets ", " sp ", " ms ", " emu ", " dbg ", " psr "};
         uint32_t i;
         q = b;
         for (i = 0; i < 3u; i++) {
@@ -614,6 +626,17 @@ static int log_frame(const uint8_t *p, uint32_t n)
         log_line_send(b);
         q = b;
         for (i = 3; i < 6u; i++) {
+            const char *l = L[i] + 1;
+            while (*l)
+                *q++ = *l++;
+            hexs(q, v[i]);
+            q += 8;
+            *q++ = ' ';
+        }
+        *q = 0;
+        log_line_send(b);
+        q = b;
+        for (i = 6; i < 9u; i++) {            /* (the cause: emu dbg psr, a line of their own) */
             const char *l = L[i] + 1;
             while (*l)
                 *q++ = *l++;
@@ -684,6 +707,26 @@ static int log_frame(const uint8_t *p, uint32_t n)
         }
         *q++ = 'x';
         *q++ = (char)('0' + rails_tries);
+        *q = 0;
+        log_line_send(r);
+    }
+    {   /* why this boot: the reset's sources (fm1_sys.h fm1_boot: p3 bit0 power-on, 1 VDDIO low, 2 watchdog, 3 VCM,
+         * 4 long press, 5 1.2 V, 6 soft; src bit5 soft) and the watchdog's control */
+        static const char H[] = "0123456789ABCDEF";
+        char r[40], *q = r;
+        const char *t = "reset p3 ";
+        while (*t)
+            *q++ = *t++;
+        *q++ = H[fm1_boot.p3_rst >> 4 & 15u];
+        *q++ = H[fm1_boot.p3_rst & 15u];
+        for (t = " src "; *t; )
+            *q++ = *t++;
+        hexs(q, fm1_boot.rst_src);
+        q += 8;
+        for (t = " wdt "; *t; )
+            *q++ = *t++;
+        *q++ = H[fm1_boot.wdt_con >> 4 & 15u];
+        *q++ = H[fm1_boot.wdt_con & 15u];
         *q = 0;
         log_line_send(r);
     }
@@ -760,13 +803,13 @@ static int log_frame(const uint8_t *p, uint32_t n)
     }
     {
         extern uint32_t lock_max, lock_from;
-        static const char *const L[5] = {"gap ", " late ", " tick ", "lock ", " from "};
-        const uint32_t v[5] = {t5_gap_max, t5_late, t5_run_max, lock_max, lock_from};
+        static const char *const L[6] = {"gap ", " late ", " tick ", "lock ", " from ", " pc "};
+        const uint32_t v[6] = {t5_gap_max, t5_late, t5_run_max, lock_max, lock_from, t5_gap_pc};
         uint32_t i;
         q = b;
-        for (i = 0; i < 5u; i++) {
+        for (i = 0; i < 6u; i++) {
             const char *l = L[i];
-            if (i == 3u) {                           /* two lines: a frame holds ~40 characters */
+            if (i == 3u || i == 5u) {                           /* two lines: a frame holds ~40 characters */
                 *q = 0;
                 log_line_send(b);
                 q = b;
@@ -778,7 +821,7 @@ static int log_frame(const uint8_t *p, uint32_t n)
         }
         *q = 0;
         log_line_send(b);
-        t5_gap_max = t5_late = t5_run_max = lock_max = 0;
+        t5_gap_max = t5_late = t5_run_max = lock_max = t5_gap_pc = 0;
     }
 #if FM1B_BLE
     {
@@ -1220,6 +1263,15 @@ static void usb_cmd(uint32_t d)
     if (comp_cmd(ota_dec, d))
         return;                                     /* the companion services (companion.c) */
 #endif
+#if FM1B_CARD_FILES
+    {
+        const uint32_t m = cf_cmd(ota_dec[2], ota_dec + 6, d - 7u);   /* the card's files (files.c) */
+        if (m) {
+            bu_frame(ota_dec[2], cf_out, m);
+            return;
+        }
+    }
+#endif
 #ifdef APP_USB_CMD
     app_usb_cmd(ota_dec, d);
     ota_try_ms = 5000u;                             /* (the app's patience, plat_host_patience, back to the default) */
@@ -1238,6 +1290,7 @@ static void fm1_fault(const fm1_crash_t *c)
     app_fault(c);                                   /* the app's first (its second core: given up, or this is it) */
 #endif
     fm1_audio_stop();
+    fm1_lcd_backlight(1);                           /* full: the tick that dims it has stopped, perhaps with it dark */
     lcd_fill(0, 0, 240, 240, RGB(160, 0, 0));
     sys_box(0, 8, 240, SYS_S, APP_NAME " CRASH", C_WHITE, 1);
     hexs(b, c->vec);
@@ -1424,6 +1477,7 @@ static void fm1_main(void)
 {
     int32_t knob = 512 * 16;
     uint32_t batt_t = 0;                            /* (the battery's last reading, fm1_ms) */
+    int32_t batt_acc = 0;                           /* (batt_filter's sum) */
     uint32_t supply_t = 0;                          /* (the supply's: plat_battery_charging) */
     uint32_t last_frame = 0;
     int took;                                       /* a SysEx frame taken this pass (not the updater's) */
@@ -1617,7 +1671,7 @@ static void fm1_main(void)
 #endif
             batt_t = fm1_ms;
             if (b > 0)
-                batt_raw = batt_raw ? batt_raw + (b - batt_raw) / 16 : b;
+                batt_raw = batt_filter(&batt_acc, b);
         }
 #ifdef APP_BATTERY_RAW
         if (fm1_ms - supply_t >= 500u) {            /* the supply: 5 V and the charger (plat_battery_charging) */

@@ -5,6 +5,42 @@
 
 uint32_t plat_ms(void) { return fm1_ms; }
 
+/* The backlight's brightness (plat_backlight): PA2 switched by the 10 kHz TIMER5 tick (bl_tick, main_fm1.c), lit on
+ * `level` of every 16 ticks. The ticks are taken in bit-reversed order (0 8 4 12 2 10 ...), so the lit ticks are spread
+ * as evenly as can be: at level 8 the light flips every tick (5 kHz), at level 4 it is dark for 3 ticks in 4. Full
+ * current while lit, so the colour does not shift. PA2 is written in the tick (every tick while dimmed, never at full),
+ * so no other write of port A races with it; the panel's own init (fm1_lcd_hw_init) lights it, and bl_lit follows.
+ * The FM-1's backlight driver latches off when PA2 stays dark for more than about half a millisecond (level 2's 0.7 ms
+ * gaps did, on the user's unit, 2026-12-06), and only a power-off brings it back, not a restart or a panel init. So:
+ * no level under PLAT_BACKLIGHT_MIN (4: gaps of 0.3 ms), and wherever the tick stops (a flash window, unity.c
+ * FM1_FLASH_ENTER; the radio's start, radio.c; a crash) PA2 is lit first. */
+#if FM1B_BACKLIGHT
+static volatile uint8_t bl_level = PLAT_BACKLIGHT_FULL, bl_lit = 1;
+static uint8_t bl_ph;
+static const uint8_t bl_rev[16] = {0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15};
+
+void plat_backlight(uint32_t level)
+{
+    bl_level = (uint8_t)(level > PLAT_BACKLIGHT_FULL ? PLAT_BACKLIGHT_FULL
+                         : level < PLAT_BACKLIGHT_MIN ? PLAT_BACKLIGHT_MIN : level);
+}
+uint32_t plat_backlight_level(void) { return bl_level; }
+
+static inline void bl_tick(void)                    /* TIMER5's ISR, every tick */
+{
+    uint32_t lv = bl_level, want;
+    bl_ph = (uint8_t)((bl_ph + 1u) & 15u);
+    want = bl_rev[bl_ph] < lv;
+    if (lv < PLAT_BACKLIGHT_FULL || !bl_lit) {     /* dimming: every tick (a flash window may have lit it); full: once */
+        fm1_lcd_backlight(want);
+        bl_lit = (uint8_t)want;
+    }
+}
+#else
+void plat_backlight(uint32_t level) { (void)level; }   /* (fm1.toml backlight off: always full) */
+uint32_t plat_backlight_level(void) { return PLAT_BACKLIGHT_FULL; }
+#endif
+
 /* remote control over USB-MIDI (main_fm1.c remote_frame, tools/fm1_remote.py): buttons and keys held, turns and
  * MASTER, added to the panel's own, so a program can drive the app as a player would */
 static struct {
@@ -23,7 +59,7 @@ uint32_t plat_buttons(void)
 }
 
 uint32_t plat_keys(void) { return (fm1_in.notes | remote.keys | mirror_in_keys()) & ((1u << NKEYS) - 1u); }
-static uint32_t plat_remote_keys(void) { return remote.keys; }
+static uint32_t plat_remote_keys(void) { return remote.keys | mirror_in_keys(); }   /* both remotes (lib/touch.c: kept on touch-read keys) */
 
 int32_t plat_enc(int role)
 {
@@ -337,8 +373,67 @@ int plat_boot_read(uint32_t off, void *dst, uint32_t n)   /* (unity.c st_read: t
 {
     return flash_ok && plat_in(off, n, 0u, 0x4000u) ? st_read(off, dst, n) : -1;
 }
+#if FM1B_ERASE_SLICED
+/* an erase stepped from the main loop (plat_data_erase_begin / _more): a window a call, suspended between them. Any
+ * other flash call here finishes it first (pe_finish): nothing is programmed or erased while one is suspended */
+static fls_job_t pe_job;
+static uint32_t pe_off;
+static uint8_t pe_on;
+int plat_data_erase_more(void)
+{
+    if (!pe_on)
+        return 0;
+    fm1_wdt_feed();
+    int rc;
+    const uint32_t t0 = fm1_ticks();
+    do {                                          /* (windows for ~3 ms a call: one a call made a sector's erase take
+                                                   * seconds of passes, slice starts written late, dry starts,
+                                                   * 2026-12-09; the interrupts run between windows) */
+        if (pe_job.windows >= FLS_SLICES_MAX)
+            pe_job.slice_us = 0;                  /* (no progress: the rest in one window) */
+        rc = fl_erase_window(pe_off, FLS_RESUME, &pe_job);
+    } while (rc == FLS_SUSPENDED && fm1_ticks() - t0 < 3000u * FM1_TICKS_PER_US);
+    if (rc == FLS_SUSPENDED)
+        return 1;
+    pe_on = 0;
+    if (pe_job.held)
+        FL_ERASE_HELD();
+    if (rc >= 0)
+        rc = fl_erase_stepped_end(pe_off, &pe_job);   /* (not seen blank: erased again whole) */
+    return rc < 0 ? rc : 0;
+}
+static int pe_finish(void)
+{
+    int rc = 0;
+    while (pe_on)
+        rc = plat_data_erase_more();
+    return rc;
+}
+int plat_data_erase_begin(uint32_t off)
+{
+    if (pe_finish() < 0 || !flash_ok || (off & 0xFFFu) || !PLAT_DATA_OK(off, 0x1000u) || DATA_STORE_HIT(off, 0x1000u))
+        return -1;
+    fm1_wdt_feed();
+    fls_job_t z = {0};
+    pe_job = z;
+    pe_job.slice_us = FLS_SLICE_NOW();
+    const int rc = fl_erase_window(off, FLS_START, &pe_job);
+    if (rc == FLS_SUSPENDED) {
+        pe_off = off;
+        pe_on = 1;
+        return 1;
+    }
+    return rc < 0 ? rc : 0;
+}
+#else
+static int pe_finish(void) { return 0; }
+int plat_data_erase_begin(uint32_t off) { return plat_data_erase(off) ? -1 : 0; }
+int plat_data_erase_more(void) { return 0; }
+#endif
 int plat_data_erase(uint32_t off)
 {
+    if (pe_finish() < 0)
+        return -1;
 #if !FM1B_ERASE_SLICED
     uint32_t took;
 #endif
@@ -357,7 +452,15 @@ int plat_data_write(uint32_t off, const void *src, uint32_t n)   /* page program
                                                                  * clear in place, nothing erased, nothing read back
                                                                  * (plat.h's promise: keep it so) */
 {
+    if (pe_finish() < 0)
+        return -1;
+#if FM1B_ERASE_SLICED
+    if (usb_audio_taken())                                      /* (in windows while USB audio is taken) */
+        return flash_ok && PLAT_DATA_OK(off, n) && !DATA_STORE_HIT(off, n) ? fl_write_sliced(off, src, n) : -1;
     return flash_ok && PLAT_DATA_OK(off, n) && !DATA_STORE_HIT(off, n) ? fl_write(off, src, n) : -1;
+#else
+    return flash_ok && PLAT_DATA_OK(off, n) && !DATA_STORE_HIT(off, n) ? fl_write(off, src, n) : -1;
+#endif
 }
 /* a pull from the host in the update's framing (ota.c ota_read), and how long it may take */
 int plat_host_read(uint32_t addr, uint8_t *dst, uint32_t n) { return n > 512u ? -1 : ota_read(addr, dst, n); }

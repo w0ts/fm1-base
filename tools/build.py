@@ -35,6 +35,9 @@ APP_DIR holds the app (app.h, app.c, its sources) and its fm1.toml:
                              its own directory on the include path
   unity_opt = "z"            the unity build (the platform, the app but its o2 units) at -Oz instead of -Os: smaller,
                              a little slower (what runs in the audio interrupt outside the o2 units, too)
+  os = ["ui/*.c"]            of the o2 units, those the firmware compiles at -Os instead (globs too; each must name
+                             some o2 unit): code off the audio path, smaller in flash. The host and browser builds
+                             keep them at -O2
   o2_cflags = ["-DX=1"]      more flags for those; o2_include = ["lib/prefix.h"]: a header included first in each
   include = ["dsp/lib"]      more include directories, relative to APP_DIR
   device_include = ["inc"]   include directories for the firmware only (headers the toolchain lacks)
@@ -178,6 +181,22 @@ APP_DIR holds the app (app.h, app.c, its sources) and its fm1.toml:
                              plat.h; felucca-bsp usb.c FELUCCA_MSC), no USB MIDI or audio meanwhile
   sd = true                  a microSD card and its files (FM1B_SD: device/sd.c, lib/sd_fs.c, FatFs in lib/fatfs; plat_sd_* in
                              plat.h; felucca-bsp's fm1_sd_hw.h): a card mod, the m-card board on the FM-1 (docs/SD.md)
+  card_samples = true        with sd: card samples (FM1B_CARDS: lib/cards, docs/CARD-SAMPLES.md): every WAV in a folder
+                             on the card by name, a table of which file each number holds, each number's start in the
+                             app's flash windows, the rest streamed; long files packed in the background. Its own files
+                             in /FM1/ and id_prefix on the card
+  card_bg = true             with card_samples: a sample taken while others play, in steps (CS_BG: cse_load_bg); off by
+                             default until its stalls are measured
+  card_samples_dir = "/x"    with card_samples: the user's folder (CS_SAMPLES; "/samples" by default, which every
+                             firmware keeping it shares)
+  card_slots = 64            with card_samples: numbers a table (1..255; 32 by default; ~13 B of RAM each)
+  card_fixed = 17            with card_samples: numbers after card_slots that are the app's own (CS_NFIX): no table holds
+                             them and no pick gives one out; the app loads its own files into them (cse_load), and base
+                             frees their starts like any number's when the app doesn't use them (0 by default)
+  card_lean = 48             with card_fixed: the last N of the app's own numbers lean (CS_NLEAN): only their start in
+                             flash, never kept whole, no copies at lower rates (an SFZ region's sample; 0 by default)
+  card_lower_rates = true    with card_samples: copies at half and a quarter of the rate, for samples pitched far up
+                             (CS_LOWER_RATES)
   sd_read_ahead = 16         with sd: an app's read stream (plat_sd_read_open) read ahead in SPI1's interrupt, up to this many
                              blocks (FM1B_SD_AHEAD: device/sd_ahead.h; ~544 B of the pool each), so the card streams on
                              while the render holds the main loop up. 0 (the default): read as plat_sd_read_next asks
@@ -202,7 +221,8 @@ APP_DIR holds the app (app.h, app.c, its sources) and its fm1.toml:
                              the update loader writes it after the app, from any host; build/NAME-res.bin beside the
                              package is for the host's own write (tools/fm1_resources.py, fm1_install.py and the
                              installer page: a region there already answers at once); the host and web builds have it
-                             compiled in. resources_what (and
+                             compiled in. resources_base = 0x...: the address when app.h has more than one APP_RES_BASE
+                             (one for a build: device/res.c checks the two agree). resources_what (and
                              resources_what_ja): what it holds, in the installer's words ("the 909 cymbals")
   extras = ["FILE@ADDR"]     extra regions the package carries for the update loader to write after the app and the
                              resource region (felucca-bsp loader/ldr_core.c ldr_xres; tools/fm1pkg_make.py --extra):
@@ -257,6 +277,11 @@ APP_DIR holds the app (app.h, app.c, its sources) and its fm1.toml:
   headphones = true          the headphone jack read every main-loop pass, debounced (FM1B_HEADPHONES: device/plat_hp.c,
                              felucca-bsp's boards/fm1/fm1_jack.h, PB5): plat_headphones 1 / 0; without it -1 on the
                              device, nothing read (the host simulator's script jack in / jack out either way)
+  backlight = true           the screen's brightness, plat_backlight (FM1B_BACKLIGHT: device/plat_fm1.c, PA2 from the
+                             10 kHz tick); without it the screen is always full, plat_backlight does nothing, and
+                             none of its code is built (~180 B of flash and a little of every tick)
+  card_files = true          the card's files over USB (FM1B_CARD_FILES: device/files.c; needs sd and backup): list,
+                             read, write, delete, rename (tools/fm1_files.py, web/fm1files.js); about 2 KB of flash
   audio_aside = true         each audio half rendered into a buffer of its own and copied into the DMA's half only
                              while that half is still free (FM1B_AUDIO_ASIDE, device/audio_commit.c, Henri David's): a
                              late render leaves the half playing whole instead of tearing it. 2 KiB of RAM; off by default
@@ -793,6 +818,8 @@ def res_base():
     it is the address the app reads)"""
     m = re.search(r"^\s*#\s*define\s+APP_RES_BASE\s+(0[xX][0-9A-Fa-f]+|\d+)[uU]?\b", (APP / "app.h").read_text(),
                   re.M)
+    if CONF.get("resources_base") is not None:   # (an app.h with two, one a build's: device/res.c checks it is app.h's)
+        m = [None, str(CONF["resources_base"])]
     if not m:
         raise SystemExit("build: fm1.toml resources needs app.h's APP_RES_BASE as a number (#define APP_RES_BASE "
                          "0xAB000u)")
@@ -1480,6 +1507,7 @@ def build_app():
         flags += ["-DFM1_CPU1=1", f"-DFM1_CPU1_FALLBACK={int(bool(CONF.get('cpu2_fallback')))}"]
         flags += cpu2_stack_flags()
     o2 = [f if f != "-Os" else "-O2" for f in flags]
+    os_units = os_files()                         # those o2 units at -Os (fm1.toml os)
     unity_opt = CONF.get("unity_opt", "s")        # the unity build's level: -Os, or -Oz (the o2 units stay -O2)
     if unity_opt not in ("s", "z"):
         raise SystemExit(f"fm1.toml: unity_opt is \"s\" or \"z\", not {unity_opt!r}")
@@ -1503,12 +1531,12 @@ def build_app():
     o2_more = [*CONF.get("o2_cflags", []),
                *[a for h in CONF.get("o2_include", []) for a in ("-include", str((APP / h).resolve().relative_to(ROOT)))]]
     o2_units = []
-    for u in CONF.get("o2", []):
-        for f in (sorted(APP.glob(u)) if any(ch in u for ch in "*?[") else [APP / u]):
-            o = OUT / "o2" / ("_".join(f.relative_to(APP).with_suffix("").parts) + ".o")
-            units.append(("cc", *o2, *o2_more, *inc(f.parent), *ir_out, f, "-o", o.with_suffix(".ll") if ir else o))
-            objs.append(o)
-            o2_units.append((f, o))
+    for f in o2_files():
+        o = OUT / "o2" / (unit_name(f) + ".o")
+        units.append(("cc", *o2_level(o2, f, os_units), *o2_more, *inc(f.parent), *ir_out, f, "-o",
+                      o.with_suffix(".ll") if ir else o))
+        objs.append(o)
+        o2_units.append((f, o))
     jieli = (BLE and not OWN) or WIFI             # JieLi's libraries linked (the shim, LTO)
     b_units, b_objs, b_libs = radio_units() if jieli else ([], [], [])
     tc_all(*units, *b_units)
@@ -1525,11 +1553,11 @@ def build_app():
                 raise SystemExit(f"build: {ir} failed")
         ir_pass(OUT / "unity.ll", OUT / "unity.pass.ll")
         for f, o in o2_units:
-            ir_pass(o.with_suffix(".ll"), o.with_suffix(".pass.ll"), str(f.relative_to(APP)))
+            ir_pass(o.with_suffix(".ll"), o.with_suffix(".pass.ll"), os.path.relpath(f, APP))
         opt = [f for f in flags if not f.startswith(("-I", "-D", "-W"))]
         cg = [("cc", *opt, "-c", OUT / "unity.pass.ll", "-o", OUT / "unity.o"),
-              *[("cc", *[f if f not in ("-Os", "-Oz") else "-O2" for f in opt], "-c", o.with_suffix(".pass.ll"), "-o", o)
-                for _, o in o2_units]]
+              *[("cc", *o2_level(opt, f, os_units), "-c", o.with_suffix(".pass.ll"), "-o", o)
+                for f, o in o2_units]]
         if os.environ.get("FM1B_OPT_IR") == "1" or CONF.get("stack_check"):   # each unit's IR as its code is made from it (the optimiser's
             # output, the backend's input: tools/stack_depth.py resolves the indirect calls on it)
             cg += [(*c[:-4], "-S", "-emit-llvm", c[-3], "-o", Path(str(c[-1])).with_suffix(".opt.ll")) for c in cg]
@@ -1904,9 +1932,54 @@ def mmio_check():
     return errors
 
 
+def card_flags():
+    """fm1.toml card_samples and its settings (lib/cards/cards.h)"""
+    if not CONF.get("card_samples"):
+        return []
+    if not CONF.get("sd"):
+        raise SystemExit("fm1.toml card_samples needs sd = true")
+    slots, fixed = int(CONF.get("card_slots", 32)), int(CONF.get("card_fixed", 0))
+    if not 1 <= slots or not 0 <= fixed or slots + fixed > 255:
+        raise SystemExit("fm1.toml card_slots + card_fixed: 1 to 255")
+    lean = int(CONF.get("card_lean", 0))
+    if not 0 <= lean <= fixed:
+        raise SystemExit("fm1.toml card_lean: 0 to card_fixed (the last of the app's own numbers)")
+    folder = CONF.get("card_samples_dir", "/samples")
+    if not re.fullmatch(r"/[A-Za-z0-9_\-/]{1,30}", folder) or folder.endswith("/"):
+        raise SystemExit("fm1.toml card_samples_dir: a folder from the card's root, as \"/samples\"")
+    ident = re.sub(r"[^A-Za-z0-9_\-]", "_", CONF.get("id_prefix", NAME))
+    return ["-DFM1B_CARDS=1", f"-DCS_NSLOT={slots + fixed}", f"-DCS_NFIX={fixed}", f"-DCS_NLEAN={lean}", f'-DCS_SAMPLES="{folder}"', f'-DCS_DIR="/FM1/{ident}"',
+            *(["-DCS_LOWER_RATES=1"] if CONF.get("card_lower_rates") else []),
+            *(["-DCS_BG=1"] if CONF.get("card_bg") else [])]
+
+
 def o2_files():
-    """the o2 units, their globs expanded"""
-    return [f for u in CONF.get("o2", []) for f in (sorted(APP.glob(u)) if any(ch in u for ch in "*?[") else [APP / u])]
+    """the o2 units, their globs expanded; card samples' own (lib/cards) with card_samples"""
+    return [*(f for u in CONF.get("o2", []) for f in (sorted(APP.glob(u)) if any(ch in u for ch in "*?[") else [APP / u])),
+            *((SRC / "lib" / "cards" / "cstream.c", SRC / "lib" / "cards" / "dd4enc.c") if CONF.get("card_samples") else ())]
+
+
+def unit_name(f):
+    """an o2 unit's object name: its path under the app (fm1-base's own: base_ and its path under fm1-base)"""
+    return "_".join(f.relative_to(APP).with_suffix("").parts) if APP in f.parents else \
+        "base_" + "_".join(f.relative_to(SRC).with_suffix("").parts)
+
+
+def os_files():
+    """the o2 units fm1.toml's os puts at -Os, their globs expanded; a glob naming no o2 unit stops the build"""
+    o2s = set(o2_files())
+    picked = set()
+    for u in CONF.get("os", []):
+        fs = set(sorted(APP.glob(u)) if any(ch in u for ch in "*?[") else [APP / u]) & o2s
+        if not fs:
+            raise SystemExit(f"fm1.toml: os = {u!r} names no o2 unit (os picks, of the o2 units, those at -Os)")
+        picked |= fs
+    return picked
+
+
+def o2_level(flags, f, os_units):
+    """an o2 unit's flags for the firmware: its optimisation level -Os if fm1.toml os picks it, else -O2"""
+    return [a if a not in ("-O2", "-Os", "-Oz") else "-Os" if f in os_units else "-O2" for a in flags]
 
 
 def o2_objects(cc, base_flags, out):
@@ -1915,7 +1988,7 @@ def o2_objects(cc, base_flags, out):
     extra = [*CONF.get("o2_cflags", []), *[a for h in CONF.get("o2_include", []) for a in ("-include", str(APP / h))],
              *slot_flags()]
     out.mkdir(parents=True, exist_ok=True)
-    jobs = [(f, out / ("_".join(f.relative_to(APP).with_suffix("").parts) + ".o")) for f in o2_files()]
+    jobs = [(f, out / (unit_name(f) + ".o")) for f in o2_files()]
 
     def one(job):
         f, o = job
@@ -2041,7 +2114,8 @@ def opt_flags():
     """the optional parts an fm1.toml turns on that need no SDK: the same on the device, the host and the web"""
     flags = [f"-D{flag}=1" for key, flag in (("mirror", "FM1B_MIRROR"), ("backup", "FM1B_BACKUP"), ("cpu2", "FM1B_CPU2"), ("usb_host", "FM1B_USB_HOST"), ("msc", "FM1B_MSC"), ("sd", "FM1B_SD"),
                                            ("resources", "FM1B_RES"), ("lcd_panel", "FM1B_LCD_PANEL"), ("xdata2", "FM1B_XDATA2"),
-                                           ("headphones", "FM1B_HEADPHONES"), ("companion", "FM1B_COMPANION"))
+                                           ("headphones", "FM1B_HEADPHONES"), ("companion", "FM1B_COMPANION"),
+                                           ("backlight", "FM1B_BACKLIGHT"), ("card_files", "FM1B_CARD_FILES"))
             if (CONF.get(key, key in OPT_ON) and os.environ.get(flag) != "0") or os.environ.get(flag) == "1"]   # (FM1B_MIRROR=1: a build with it, fm1.toml as it is; FM1B_BACKUP=0: without)
     if CONF.get("net_sysex") and CONF.get("wifi"):
         flags.append("-DFM1B_NET_SYSEX=1")        # (the app's SysEx over the Wi-Fi: device/net_sysex.c)
@@ -2056,10 +2130,13 @@ def opt_flags():
         if not 2 <= ahead <= 64:
             raise SystemExit("fm1.toml sd_read_ahead: 2 to 64 blocks (0: none)")
         flags.append(f"-DFM1B_SD_AHEAD={ahead}")
+    if CONF.get("sd") and os.environ.get("FM1B_SD_CHECK") == "1":   # (a test build: every block a read stream gives
+        flags.append("-DFM1B_SD_CHECK=1")                            # that starts SDCK + its number checked)
     if CONF.get("sd") and CONF.get("sd_clock_fine"):
         flags.append("-DFM1B_SD_FINE=1")
     if CONF.get("sd") and CONF.get("sd_sck_hd"):
         flags.append("-DFM1_SD_SCK_HD=1")
+    flags += card_flags()
     if CONF.get("lcd_slow_newer"):
         flags.append("-DFM1B_LCD_SLOW_NEWER=1")   # (lcd.c LCD_BAUD_NEWER 4: 12 MHz on a newer FM-1, with lcd_panel)
     if usb_audio_channels() > 2:

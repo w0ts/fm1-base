@@ -41,6 +41,9 @@ for hz in 10000 5000 2000 1000; do
         $OUT/input_rate_test_$hz && $CC -O2 -w -Ibsp/chip -Ibsp/boards/fm1 -DFM1_INPUT_HZ=$hz \
         -o $OUT/encoder_test_$hz tests/encoder_test.c && $OUT/encoder_test_$hz"
 done
+# the battery's slow average (device/batt_filter.h): exact on a constant reading, follows small steps (the old / 16 stopped
+# up to 15 counts away)
+run batt-filter sh -c "$CC -std=c11 -O2 -Wall -Wextra -Werror -Idevice -o $OUT/batt_filter_test tests/batt_filter_test.c && $OUT/batt_filter_test"
 run trs sh -c "$CC -O2 -w -Ibsp/chip -Ibsp/boards/fm1 -Idevice -o $OUT/trs_test tests/trs_test.c && $OUT/trs_test"
 # USB audio around a render block (device/uac_mix.h) on felucca-bsp's usb.c: the recording without the computer's audio,
 # the computer's at plat_usb_play_gain and MASTER, muted still read; and without usb_audio_out
@@ -119,6 +122,15 @@ run sd-stream sh -c "$CC -std=c99 -O2 -Wall -Wextra -Werror -Wno-unused-function
     -o $OUT/sd_stream_test tests/sd_stream_test.c && $OUT/sd_stream_test"
 run sd-stream-ahead sh -c "$CC -std=c99 -O2 -Wall -Wextra -Werror -Wno-unused-function -DPLAT_HOST -DFM1B_SD_AHEAD=16 -DFM1B_SD_FINE=1 \
     -Iinclude -Ilib -Itests -o $OUT/sd_stream_ahead_test tests/sd_stream_test.c && $OUT/sd_stream_ahead_test"
+# card samples' streams (lib/cards: card.c, cstream.c, dd4enc.c) on a FAT volume in memory with a model of the FM-1's
+# time: every WAV format played back exactly, loops, pitch, fragments, packing; timing cases that must play clean;
+# then with the read ahead (fm1.toml sd_read_ahead)
+run cards-stream sh -c "$CC -O2 -std=c99 -Wall -Wextra -Werror -Wno-unused-function -DPLAT_HOST -DFF_USE_MKFS=1 -DCS_LOWER_RATES=1 \
+    -Iinclude -Ilib -o $OUT/cards_stream_test tests/cards_stream_test.c lib/cards/cstream.c lib/cards/dd4enc.c -lm && \
+    $OUT/cards_stream_test"
+run cards-stream-ahead sh -c "$CC -O2 -std=c99 -Wall -Wextra -Werror -Wno-unused-function -DPLAT_HOST -DFF_USE_MKFS=1 \
+    -DCS_LOWER_RATES=1 -DFM1B_SD_AHEAD=16 -Iinclude -Ilib -o $OUT/cards_stream_ahead_test tests/cards_stream_test.c \
+    lib/cards/cstream.c lib/cards/dd4enc.c -lm && $OUT/cards_stream_ahead_test"
 # disk mode (device/msc.c) against a faked computer: residue, no medium, "medium changed", a WRITE never reaching a
 # medium put in during it, sync's answers; and the SD drive's writes on the host simulator's plain streams
 run msc sh -c "$CC -std=c99 -O1 -Wall -Wextra -Werror -Wno-unused-function -Iinclude -Idevice -o $OUT/msc_test \
@@ -127,6 +139,16 @@ run sd-host-disk sh -c "$CC -std=c99 -O1 -w -DPLAT_HOST -Iinclude -Ilib -o $OUT/
     tests/sd_host_disk_test.c && $OUT/sd_host_disk_test"
 run sd-example sh -c "$PY tools/build.py examples/sd --host >/dev/null && \
     FM1B_SD_IMAGE=$OUT/sd_card.img examples/sd/build/host/sd_host examples/sd/tests/sd.txt $OUT"
+# the card's files over USB (device/files.c): the simulator's commands (the copies read back compared), then
+# tools/fm1_files.py against the simulator (--serve) on a fresh card
+run card-files sh -c "FM1B_CARD_FILES=1 $PY tools/build.py examples/sd --host >/dev/null && \
+    FM1B_SD_IMAGE=$OUT/sd_card.img examples/sd/build/host/sd_host examples/sd/tests/files.txt $OUT && \
+    cmp tests/sd_test.c $OUT/source.c && cmp tests/msc_test.c $OUT/source2.c && \
+    $OUT/sd_test $OUT/sd_card.img >/dev/null && \
+    $PY tests/card_files_tool_test.py examples/sd/build/host/sd_host $OUT/sd_card.img && \
+    $OUT/sd_test $OUT/sd_card.img >/dev/null && \
+    node tests/card_files_web_test.mjs examples/sd/build/host/sd_host $OUT/sd_card.img && \
+    $PY tools/build.py examples/sd --host >/dev/null"
 run storage-pool sh -c "$CC -O2 -std=c99 -Wall -Wextra -Werror -Wno-unused-function -o $OUT/storage_pool_test \
     tests/storage_pool_test.c && $OUT/storage_pool_test"     # the pool (APP_STORE_POOL): the move, saves, cuts
 # the same with app.h APP_STORE_BOUNCE: the boot's move, the placeholders and the previous copy through the one page
@@ -179,6 +201,8 @@ run store-place "$PY" tests/store_place_test.py
 # chip's ID (no digest: the serial of the firmwares out there, byte for byte; two digests: two serials)
 run usb-serial "$PY" tests/usb_serial_test.py
 run usb-serial-c sh -c "$CC -std=c99 -O2 -Wall -Wextra -Werror -Idevice -o $OUT/usb_serial_test tests/usb_serial_test.c && $OUT/usb_serial_test"
+# fm1.toml os (tools/build.py os_files, o2_level): which o2 units the firmware compiles at -Os; none: as before
+run os-units "$PY" tests/os_units_test.py
 # the check on an app's RAM code (tools/ramcode.py, plat.h PLAT_RAM_CODE): RAM -> RAM passes, into XIP fails
 run ramcode "$PY" tests/ramcode_test.py
 # the web installer's m-bootloader step (web/fm1ota.js installBoot) against a simulated FM-1, and finding the FM-1 by
@@ -349,6 +373,9 @@ run sysex-app sh -c "$PY tools/build.py tests/sysex_app --host && \
 # the dim lights at any brightness (APP_DIM_LEVELS, plat_dim_ns) in the host simulator: tests/dim_app
 run dim-app sh -c "$PY tools/build.py tests/dim_app --host && \
     tests/dim_app/build/host/dimtest_host tests/dim_app/tests/dim.txt tests/dim_app/build/host"
+# the backlight's level (plat_backlight) in the host simulator: tests/bl_app
+run bl-app sh -c "$PY tools/build.py tests/bl_app --host && \
+    tests/bl_app/build/host/bltest_host tests/bl_app/tests/bl.txt tests/bl_app/build/host"
 # the browser emulator (tools/build.py --web, emcc): the template's worklet and app.wasm under node (boot, screen, a
 # key, MIDI in and out); its optional parts' build (fm1.toml emu); then each part's own test, tests/emu_NAME_test.mjs,
 # which builds what it needs (the template is left built as it is: resample, the part on without asking)

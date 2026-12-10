@@ -47,7 +47,10 @@
  *                           (wifi_own.c un_*, wifi/wifi_usbnet.h; plat_usb_net_*)
  *   FM1B_SD 0               a microSD card on the LCD's SPI1 and its FAT files (fm1.toml sd = true: sd.c, lib/sd_fs.c,
  *                           lib/fatfs; felucca-bsp's fm1_sd_hw.h)
+ *   FM1B_CARDS 0            card samples from the SD card (fm1.toml card_samples = true: lib/cards, docs/CARD-SAMPLES.md;
+ *                           needs FM1B_SD)
  *   FM1B_BACKUP 0           backup and restore of the app's objects over USB (fm1.toml backup = true: backup.c)
+ *   FM1B_CARD_FILES 0       the card's files over USB (fm1.toml card_files = true: files.c; needs sd and backup)
  *   FM1B_RES 0              the resource region (fm1.toml resources = FILE: res.c; with backup)
  *   FM1B_CPU2 0             the second core (fm1.toml cpu2 = true: cpu2.c, felucca-bsp's fm1_cpu1.h)
  *   FM1B_CACHE_RAM 0        data-cache ways as RAM, 2, 4 or 7 (fm1.toml cache_ram_ways: plat_cache_ram, felucca-bsp's
@@ -121,8 +124,31 @@
                                    * window, the sound silenced first */
 #endif
 #define FL_ERASE_SLICED FM1B_ERASE_SLICED
+#if FM1B_ERASE_SLICED
+static int usb_audio_taken(void);          /* (below, after usb.c) */
+#define FLS_SLICE_NOW() (usb_audio_taken() ? 200u : 1000u)   /* an erase or program window's own time: 0.2 ms while a
+                                           * computer takes USB audio (it drops a packet past ~0.3 ms with the interrupts
+                                           * off, 2026-12-08), else 1 ms: at 0.2 an erase barely progresses, ~60 ms a
+                                           * sector, the main loop held up and the card's streams run dry, 2026-12-09 */
+#endif
+#ifndef FLS_SLICES_MAX
+#define FLS_SLICES_MAX 1000u              /* (windows before the rest is held in one: 200 ms of erasing at 200 us) */
+#endif
 static uint32_t flash_held;               /* erases that held the sound for the whole erase (plat_flash_held) */
 #define FL_ERASE_HELD() (flash_held++)
+#ifndef FM1B_BACKLIGHT
+#define FM1B_BACKLIGHT 0          /* 1: the screen's brightness (fm1.toml backlight = true: plat_backlight); 0: always
+                                   * full, plat_backlight does nothing, and none of its code is built */
+#endif
+#if FM1B_BACKLIGHT
+/* the backlight lit in every flash window (interrupts off: the tick that dims it stops, perhaps with it dark, and a dark
+ * spell of over ~0.5 ms latches the FM-1's backlight driver off until a power-off; plat_fm1.c plat_backlight) */
+#define FM1_FLASH_ENTER() fm1_lcd_backlight(1)
+#endif
+#if FM1B_ERASE_SLICED
+static void erase_gap(void);                     /* (between an erase's windows: plat_erase_gap's) */
+#define FLS_GAP_HOOK() erase_gap()
+#endif
 #include "fm1_flash.h"
 #include "fm1_xip.h"
 #include "fm1_perf.h"
@@ -221,6 +247,12 @@ static volatile uint32_t fm1_ms;  /* milliseconds since boot (TIMER4-based, TIME
 #ifndef FM1B_RES
 #define FM1B_RES 0
 #endif
+#ifndef FM1B_CARD_FILES
+#define FM1B_CARD_FILES 0
+#endif
+#if FM1B_CARD_FILES && !(FM1B_SD && FM1B_BACKUP)
+#error "card_files needs sd and backup (fm1.toml)"
+#endif
 #ifndef FM1B_BACKUP
 #define FM1B_BACKUP 0
 #endif
@@ -284,6 +316,16 @@ static volatile uint32_t fm1_ms;  /* milliseconds since boot (TIMER4-based, TIME
 #define FELUCCA_SYSEX_BYTE(b) app_sysex_byte(b)   /* the app's, every SysEx byte from USB (plat.h APP_SYSEX_BYTE) */
 #endif
 #include "usb.c"
+#if FM1B_ERASE_SLICED
+static int usb_audio_taken(void)
+{
+#if FELUCCA_UAC
+    return usb.up && usb.config && uac.alt;
+#else
+    return 0;
+#endif
+}
+#endif
 #include "console.c"              /* the USB serial console's bytes for the app (plat_console_*, FM1B_CDC) */
 #ifndef FM1B_TRS
 #define FM1B_TRS 1
@@ -300,6 +342,24 @@ static void audio_silence(void);
 #if FM1B_ERASE_SLICED
 static int data_erase(uint32_t off);   /* (main_fm1.c) */
 #endif
+#if FM1B_ERASE_SLICED
+static void (*erase_gap_fn)(void);
+static uint32_t erase_gap_t;
+void plat_erase_gap(void (*fn)(void)) { erase_gap_fn = fn; }
+static void erase_gap(void)
+{
+    static uint8_t in;
+    const uint32_t now = fm1_ticks();
+    if (!erase_gap_fn || in || now - erase_gap_t < 4000u * FM1_TICKS_PER_US)
+        return;
+    in = 1;
+    erase_gap_fn();
+    erase_gap_t = fm1_ticks();
+    in = 0;
+}
+#else
+void plat_erase_gap(void (*fn)(void)) { (void)fn; }
+#endif
 static int st_read(uint32_t off, void *dst, uint32_t n)   /* 256-byte IRQ-off windows: audio keeps up */
 {
     uint8_t *d = dst;
@@ -315,8 +375,11 @@ static int st_read(uint32_t off, void *dst, uint32_t n)   /* 256-byte IRQ-off wi
     }
     return 0;
 }
+static int pe_finish(void);               /* (plat_fm1.c: an erase stepped by the main loop, finished first) */
 static int st_erase(uint32_t off)
 {
+    if (pe_finish() < 0)
+        return -8;
 #if !FM1B_ERASE_SLICED
     uint32_t took;
 #endif
@@ -331,8 +394,13 @@ static int st_erase(uint32_t off)
 }
 static int st_prog(uint32_t off, const void *src, uint32_t n)
 {
-    if (!FL_STORE_OK(off, n))
+    if (!FL_STORE_OK(off, n) || pe_finish() < 0)
         return -8;
+#if FM1B_ERASE_SLICED
+    if (usb_audio_taken())
+        return fl_write_sliced(off, src, n);   /* (the main loop's, as st_erase's windows: a save kept USB audio up;
+                                            * an update's writes stay one window a page, ota_prog) */
+#endif
     return fl_write(off, src, n);
 }
 #include "storage.c"
@@ -347,6 +415,7 @@ static void ota_idle(void) { fm1_wdt_feed(); }
 static int ota_in_area(uint32_t off, uint32_t n) { return FL_IN(off, n, OTA_AREA, OTA_AREA + OTA_AREA_LEN); }
 static int ota_erase(uint32_t off)
 {
+    (void)pe_finish();
     uint32_t took;
     if (!ota_in_area(off, 0x1000u) || (off & 0xFFFu))
         return -8;
@@ -355,6 +424,7 @@ static int ota_erase(uint32_t off)
 }
 static int ota_prog(uint32_t off, const void *p, uint32_t n)
 {
+    (void)pe_finish();
     if (!ota_in_area(off, n))
         return -8;
     return fl_write(off, p, n);
@@ -473,6 +543,9 @@ static void mirror_mid(uint32_t buttons, uint32_t keys) { (void)buttons, (void)k
 #endif
 #if FM1B_BACKUP
 #include "backup.c"               /* backup and restore of the app's objects over USB (tools/fm1_backup.py) */
+#if FM1B_CARD_FILES
+#include "files.c"                /* the card's files over USB (tools/fm1_files.py) */
+#endif
 static uint8_t backup_streaming(void) { return bu.on; }
 static int rs_fetch(uint32_t addr, uint8_t *dst, uint32_t n) { return ota_read(addr, dst, n); }
 static int rs_note(uint32_t addr)                   /* (past the question: no session deadline, 3 tries) */
@@ -590,6 +663,9 @@ static int cp_obj_read(uint32_t obj, uint32_t off, uint8_t *dst, uint32_t n)   /
 #endif
 #ifdef APP_BTDEV
 #include "btdev.c"                /* Bluetooth MIDI devices for an app's page (lib/btdev.h) */
+#endif
+#if FM1B_CARDS
+#include "cards/cards.c"           /* card samples (lib/cards, fm1.toml card_samples) */
 #endif
 #include "app.c"
 #include "main_fm1.c"

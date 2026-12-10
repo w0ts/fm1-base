@@ -104,6 +104,17 @@ void plat_dim_ns(uint32_t ns);
  * while plat_play_red(1) */
 void plat_leds(uint32_t buttons, uint32_t keys);
 void plat_glow(int on);
+/* The screen's backlight: lit on `level` of every 16 ticks of the 10 kHz scan, PLAT_BACKLIGHT_MIN (4, a quarter) ..
+ * PLAT_BACKLIGHT_FULL (16, the default); a level outside is taken as the nearest. No lower level and no off: the FM-1's
+ * backlight driver latches off when it is dark for over ~0.5 ms, until a power-off. It dims without a colour shift and
+ * costs the keys nothing. For a GLOBAL setting such as 25 / 50 / 75 / 100 %, use 4, 8, 12, 16 and save it with the
+ * app's settings: the platform keeps no level, and every start is full until the app sets one. The crash screen is
+ * always full. The host simulator keeps it (expect backlight), the browser emulator dims its screen with it. Only with
+ * fm1.toml backlight = true (FM1B_BACKLIGHT); without it the screen is always full and plat_backlight does nothing */
+#define PLAT_BACKLIGHT_MIN 4u
+#define PLAT_BACKLIGHT_FULL 16u
+void plat_backlight(uint32_t level);
+uint32_t plat_backlight_level(void);
 void plat_play_red(int red);
 
 /* MIDI: 4-byte USB-MIDI event packets (byte 0 = cable / CIN, then status, data 1, data 2). In from USB, the TRS jack
@@ -684,7 +695,18 @@ const uint8_t *plat_data(uint32_t off);   /* read in place; 0 = outside the wind
  * that tells the installers which bootloader the FM-1 has. Read only; main loop; 0 = read */
 int plat_boot_read(uint32_t off, void *dst, uint32_t n);
 int plat_data_erase(uint32_t off);        /* the 4 KiB sector at off (aligned); 0 = done */
+/* the same a window at a time, the erase suspended between calls (main loop: a pass is never held up by it): begin, then
+ * more until 0; each 1 still erasing, 0 done, < 0 failed. Any other flash call finishes it first */
+int plat_data_erase_begin(uint32_t off);
+int plat_data_erase_more(void);
 uint32_t plat_flash_held(void);           /* erases since boot that held the sound for the whole erase (above) */
+/* fn called (main loop) in the pauses of an erase in windows (FM1B_ERASE_SLICED), every 4 ms at most: work that must
+ * not wait out the whole erase, such as the card streams' reads (an erase holds the main loop 40 to 90 ms while the
+ * render plays). It must not touch the flash. 0: none */
+void plat_erase_gap(void (*fn)(void));
+/* (card_files) a count of the card's files changed over USB (written, deleted, renamed, a folder made): a change means
+ * the app's view of the card (its lists, which files are there) may be out of date; look again once it rests */
+uint32_t plat_card_files_changed(void);
 int plat_data_write(uint32_t off, const void *src, uint32_t n);   /* src in RAM; 0 = done */
 /* plat_data_write programs, as NOR flash does: each byte becomes what it was AND what is written (bits go from 1 to
  * 0 only, and only an erase sets them again). So it writes into erased flash, and it may also clear bits in place, in
@@ -1009,9 +1031,14 @@ int plat_sd_read(uint32_t sector, void *buf, uint32_t n);         /* n sectors i
                                                                     * plat_sd_write feed the watchdog: one FatFs call
                                                                     * may be thousands of them */
 int plat_sd_write(uint32_t sector, const void *buf, uint32_t n);  /* n sectors from buf: 0 or SD_E_* */
+/* the kinds of a failed transfer (plat_sd_info why[]): only a damaged block (a CRC error) steps the clock down */
+enum { SD_WHY_TOKEN, SD_WHY_SILENT, SD_NWHY };   /* an error token; no block within SD_SILENT_MS (the card
+                                    * busy). The rest of the retries: a command refused, a run's end refused */
 typedef struct {
     uint32_t sectors, khz;          /* the size; SPI1's clock for the card now (it steps down after errors) */
     uint32_t crc_errors, retries, timeouts;   /* since power-on: blocks damaged, transfers tried again, waits given up */
+    uint32_t why[SD_NWHY];          /* since power-on, each failure by its kind (SD_WHY_*; CRC errors above) */
+    uint8_t token;                  /* the last error token the card sent (0: none yet) */
     uint8_t hc, dma, ver;           /* SDHC / SDXC; reads by DMA (else byte by byte); the card's spec, 1 or 2 */
 } plat_sd_info_t;
 void plat_sd_info(plat_sd_info_t *i);
@@ -1037,7 +1064,8 @@ int plat_sd_close(void);                               /* the stream ended (a wr
                                                         * SD_E_* */
 /* fm1.toml sd_read_ahead = N: a read's blocks taken in SPI1's interrupt, up to N ahead of plat_sd_read_next, so the
  * card streams on while the render holds the main loop up (the calls above unchanged). For a console: */
-void plat_sd_ahead(uint32_t *c);                       /* c[4]: interrupts, blocks, runs, runs ended by an error */
+void plat_sd_ahead(uint32_t *c);                       /* c[5]: interrupts, blocks, runs, runs ended by an error,
+                                                        * stale interrupts dropped */
 /* the card as a USB drive (with fm1.toml msc = true: disk mode): plat_disk_mode(plat_sd_disk()) (0: not started), then
  * plat_sd_disk_poll() from the main loop (APP_LOOP) in place of plat_disk_poll, with the same answers. Its files are
  * unmounted meanwhile (the computer owns them): plat_disk_mode(0) and plat_sd_start() to have them back. Reads run
@@ -1213,6 +1241,13 @@ int app_stats_quiet(void);
  * and these: int app_backup_playing(void) (1: no restore now, STOP FIRST), void app_backup_flush(void) (what is not
  * saved yet, saved: a backup starts), void app_backup_hold(int on) (no saving while a backup streams),
  * void app_backup_restored(void) (everything from the flash again)
+ * APP_BACKUP_ELSEWHERE (optional, app.h): objects the app keeps somewhere else (LOOM-8's card build: the projects
+ * not open, on the SD card), with these three: int app_backup_get(uint32_t obj, uint32_t *len, uint32_t *crc) (1: the
+ * app's, its length (0: absent) and CRC-32; 0: the flash's, as ever; -1: the app's but out of reach now, the backup
+ * fails); int app_backup_read(uint32_t obj, uint32_t off, void *dst, uint32_t n) (0 = ok: n bytes of it from off);
+ * int app_backup_put(uint32_t obj, const void *src, uint32_t len) (a restore's pooled object: 1 the app staged it,
+ * its flash copies are erased at the commit, and the app makes it current in app_backup_restored; 0 the flash's; < 0
+ * failed). A restore refused or failed calls no app_backup_restored: the app drops what it staged (app_ui_init)
  *
  * Companion services over USB (fm1.toml companion = true: FM1B_COMPANION 1, device/companion.c; docs/COMPANION.md,
  * tools/fm1_companion.py): a computer asks what the firmware is and has (the platform services built, APP_NAME,

@@ -632,11 +632,13 @@ static void con_sd_diag(void)                       /* sd diag: plat_sd_info */
 static void con_sd_irq(void)                        /* sd irq: the read ahead's numbers */
 {
     static const char *const N[4] = {"irqs", "blocks", "runs", "errors"};
-    uint32_t c[4], i;
+    uint32_t c[5], i;                               /* (plat.h: c[5], the fifth stale | unwritten << 16) */
     con_kv("slots", FM1B_SD_AHEAD);
     plat_sd_ahead(c);
     for (i = 0; i < 4u; i++)
         con_kv(N[i], (int32_t)c[i]);
+    con_kv("stale", (int32_t)(c[4] & 0xFFFFu));
+    con_kv("unwritten", (int32_t)(c[4] >> 16));
 }
 #else
 static void con_sd_irq(void) { con_puts("sd irq: no read ahead in this build (fm1.toml sd_read_ahead)\r\n"); }

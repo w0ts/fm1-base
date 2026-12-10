@@ -140,6 +140,8 @@ APP_DIR holds the app (app.h, app.c, its sources) and its fm1.toml:
                              synth, directly or behind one powered hub (the FM-1 gives no power). Boot is a device
   usb_host_devs = 2          with usb_host: two devices behind the hub at once, a controller and a synth
                              (FM1B_USB_HOST_DEVS: felucca-bsp's FELUCCA_USB_HOST_DEVS; plat_usb_host_dev_* in plat.h)
+  usb_host_audio = true      with usb_host: a hosted device's audio in (a Digitone II's 48 kHz pair) played on the
+                             FM-1's output in place of its own (FM1B_USB_HOST_AUDIO: felucca-bsp's FELUCCA_USB_HOST_AUDIO)
   net_sysex = true           with wifi: the app's SysEx over the Wi-Fi too (FM1B_NET_SYSEX: device/net_sysex.c, UDP
                              21928): a computer on the network talks to the app as over USB-MIDI while no computer
                              has it on USB (tools/fm1_net.py)
@@ -2045,6 +2047,8 @@ def opt_flags():
         flags.append("-DFM1B_NET_SYSEX=1")        # (the app's SysEx over the Wi-Fi: device/net_sysex.c)
     if CONF.get("usb_host") and int(CONF.get("usb_host_devs", 1)) == 2:
         flags.append("-DFM1B_USB_HOST_DEVS=2")    # (two hosted devices at once: plat_usb_host_dev_*)
+    if CONF.get("usb_host") and CONF.get("usb_host_audio"):
+        flags.append("-DFM1B_USB_HOST_AUDIO=1")   # (a hosted device's audio in: felucca-bsp's chip/usb_host_audio.h)
     if cache_ram_ways():
         flags.append(f"-DFM1B_CACHE_RAM={cache_ram_ways()}")   # (the host and the web: plat_cache_ram's stand-in)
     ahead = int(CONF.get("sd_read_ahead", 0))

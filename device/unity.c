@@ -241,6 +241,9 @@ static volatile uint32_t fm1_ms;  /* milliseconds since boot (TIMER4-based, TIME
 #if defined APP_USB_HOST_DEVS && FM1B_USB_HOST
 #define FELUCCA_USB_HOST_DEVS APP_USB_HOST_DEVS   /* two devices at once (plat_usb_host_dev_*: fm1.toml usb_host_devs) */
 #endif
+#if defined APP_USB_HOST_AUDIO && FM1B_USB_HOST
+#define FELUCCA_USB_HOST_AUDIO 1     /* a hosted device's audio in (main_fm1.c render_block: usb_host_audio_play) */
+#endif
 #ifndef FM1B_MSC
 #define FM1B_MSC 0
 #endif

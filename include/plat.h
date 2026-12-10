@@ -172,12 +172,45 @@ const char *plat_usb_host_name(void);
  * c[2] cut requests, c[3] packets in (a diagnostic page). Main loop */
 int plat_usb_host_dev_up(int i);
 const char *plat_usb_host_dev_name(int i);
-void plat_usb_host_dev_raw(int i, int on);
+void plat_usb_host_dev_raw(int i, int on);         /* on 1: every packet to plat_usb_host_dev_rx; 2: only SysEx
+                                                 * (CIN 4..7) there, the rest to the MIDI input; 0: all to the MIDI input */
 int plat_usb_host_dev_rx(int i, uint32_t *pkt);
 int plat_usb_host_dev_room(int i);
 int plat_usb_host_dev_tx(int i, uint32_t pkt);
 void plat_usb_host_midi_to(int i);
 void plat_usb_host_dev_counts(int i, uint32_t c[4]);
+void plat_usb_host_dev_outs(int i, uint32_t c[15]);   /* device i: OUT packets ACKed, resent, events waiting; in: notes on,
+                                                     * off, CCs > 0, CCs 0; packets empty, all CIN 0, with data; the
+                                                     * last one's count and first 8 bytes; packets taken with another
+                                                     * device's address, errors its parked IN left (a diagnostic) */
+uint32_t plat_usb_host_dev_late(int i);           /* answers that came in as device i's turn was cut (a diagnostic) */
+/* a hosted device's audio in (fm1.toml usb_host_audio): c[0] streaming, c[1] packets, c[2] frames, c[3] errors, c[4] empty
+ * packets, c[5] dropped (ring full), c[6] ran dry, c[7] waits (another device on the bus), c[8] requests cut unanswered,
+ * c[9] blocks played; all 0 without it */
+void plat_usb_host_audio_counts(uint32_t c[31]);   /* (c[29] the longest gap between two packets, ms, c[30] the lowest fill
+                                                 * a block found, frames: both since the last read) */
+/* the FM-1's own sound to the hosted device: c[0] on, c[1] packets, c[2] frames, c[3] dry (silence sent), c[4] the
+ * render's blocks dropped, c[5] frames skipped (the last packet not gone), c[6] blocks put, c[7] last second's peak */
+void plat_usb_host_audio_out_counts(uint32_t c[8]);
+/* two devices with audio, the shared turns: back >= 0 sets the call of the frame (0..9, ~0.1 ms each; 0 never hands over)
+ * the audio's device has the bus back; c[0] back, c[1] handed, c[2..4] held by the MIDI OUT / the audio OUT / the cut,
+ * c[5..14] the audio IN came at call 0..9+ of its frame, c[15..24] the OUT seen gone at 0..9+ */
+void plat_usb_host_audio_share(int back, uint32_t c[25]);   /* (c[10] requests with the frame number not moving, c[11] the bus's
+                                                 * frames a second, c[12] packets under 47 frames, c[13] over 49, c[14] alternate 0 asked at
+                                                 * a stream's end, c[15] answered, c[16] packets written past the buffer's
+                                                 * 400 B, c[17] words, c[18] the last one's offset,
+                                                 * c[19] services run inside the render, c[20] last second's peak |sample|
+                                                 * (16 bit), c[21] c[22] the latest packet's first 8 bytes,
+                                                 * c[23..25] packets found at EP4's receive address, its transmit address,
+                                                 * neither, c[26] packets taken 2+ frames late, c[27] of those near a MIDI
+                                                 * OUT, c[28] MIDI OUTs held back for the audio) */
+/* why the host's sessions ended since the start: c[0] an OUT stalled or unanswered 500 ms, c[1] an OUT's errors, c[2] an IN
+ * stalled, c[3] an IN's errors, c[4] the line idle (a diagnostic) */
+void plat_usb_host_fail_counts(uint32_t c[7]);
+/* the audio stream's first 64 packets as they came (a diagnostic): entry k = frames from the request to the take << 26 |
+ * the frame it was taken in (10 bits) << 16 | RXCOUNT2 << 8 | RXCOUNT1, never negative; -1 = past the end. A negative k
+ * starts the log again */
+int32_t plat_usb_host_audio_log(int k);     /* (c[5]: an IN's errors in all, c[6]: the last one's RXCSR1 | device << 8) */
 uint32_t plat_midi_count(int port, int out);   /* messages through port PORT_* since the start (out: sent), real-time (clock...) left out */
 uint32_t plat_midi_ago(int port, int out);     /* ms since the last one (0xFFFFFFFF: none yet) */
 
@@ -556,6 +589,7 @@ void plat_link_enable(int on);         /* on: Link runs whenever there is an add
 int plat_link_on(void);                /* it runs */
 uint32_t plat_link_peers(void);        /* the peers in the session (0: alone) */
 int32_t plat_link_mpb(void);           /* the session's tempo (us a beat) */
+void plat_link_session(uint8_t id[8]); /* the session's id (zeros: not running) */
 int64_t plat_link_beat_at(int64_t us); /* the session's beat at a time; -1 not running */
 int64_t plat_link_time_at(int64_t ub); /* the time of a beat */
 int64_t plat_link_phase(int64_t ub, int64_t quantum_ub);   /* ub modulo the quantum (4 beats: 4000000), in [0, q) */

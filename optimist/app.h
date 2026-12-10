@@ -87,6 +87,9 @@ void app_wifi_store_dirty(void);
 #if defined(FM1B_USB_HOST_DEVS) && FM1B_USB_HOST_DEVS == 2   /* (fm1.toml usb_host_devs: gen_optimist.py, LAUNCHPAD_DN2) */
 #define APP_USB_HOST_DEVS 2                      /* a Launchpad and a Digitone II on the hub at once (ui/opt_launchpad.h) */
 #endif
+#if defined(FM1B_USB_HOST_AUDIO) && FM1B_USB_HOST_AUDIO   /* (fm1.toml usb_host_audio: gen_optimist.py, LAUNCHPAD_DN2) */
+#define APP_USB_HOST_AUDIO 1                     /* the Digitone's cue mix on the FM-1's output; its live control (opt_launchpad.h) */
+#endif
 #endif
 #define APP_BLE_AT_BOOT (opt_ble_at_boot() != 0)
 int opt_ble_at_boot(void);

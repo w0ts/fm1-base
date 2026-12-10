@@ -429,6 +429,7 @@ def conf():
         print("usb_host = true")
         if flags.get("FELUCCA_LAUNCHPAD", 0) and flags.get("FELUCCA_LAUNCHPAD_DN2", 0):
             print("usb_host_devs = 2")                  # a Launchpad and a Digitone II at once (ui/opt_launchpad.h)
+            print("usb_host_audio = true")              # the Digitone's cue on the FM-1's output (main_fm1.c render_block)
     # (Optimist's BLE_DIAG and BT_DIAG items were retired 2026-10-29: fm1-base's ble_diag stays fm1.toml's false, its bt_log
     # off; both remain fm1-base's own options)
     if flags.get("FELUCCA_CDC", 0):

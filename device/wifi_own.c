@@ -1691,6 +1691,7 @@ void plat_link_enable(int on) { (void)on; }
 int plat_link_on(void) { return 0; }
 uint32_t plat_link_peers(void) { return 0; }
 int32_t plat_link_mpb(void) { return 0; }
+void plat_link_session(uint8_t id[8]) { uint32_t k; for (k = 0; k < 8u; k++) id[k] = 0; }
 int64_t plat_link_beat_at(int64_t us) { (void)us; return -1; }
 int64_t plat_link_time_at(int64_t ub) { (void)ub; return 0; }
 int64_t plat_link_phase(int64_t ub, int64_t quantum_ub) { (void)ub, (void)quantum_ub; return 0; }

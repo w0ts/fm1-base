@@ -575,19 +575,47 @@ const char *plat_usb_host_name(void) { return ""; }
 #if FELUCCA_USB_HOST && FELUCCA_USB_HOST_DEVS > 1
 int plat_usb_host_dev_up(int i) { return i >= 0 && (int)usb_host_dev_up((uint32_t)i); }
 const char *plat_usb_host_dev_name(int i) { return i >= 0 ? usb_host_name_dev((uint32_t)i) : ""; }
-void plat_usb_host_dev_raw(int i, int on) { if (i >= 0) usb_host_raw_dev((uint32_t)i, (uint32_t)(on != 0)); }
+void plat_usb_host_dev_raw(int i, int on) { if (i >= 0) usb_host_raw_dev((uint32_t)i, on == 2 ? 2u : (uint32_t)(on != 0)); }
 int plat_usb_host_dev_rx(int i, uint32_t *pkt) { return i >= 0 && usb_host_rx_dev((uint32_t)i, pkt); }
 int plat_usb_host_dev_room(int i) { return i >= 0 ? (int)usb_host_tx_room((uint32_t)i) : 0; }
 int plat_usb_host_dev_tx(int i, uint32_t pkt) { return i >= 0 && usb_host_tx_dev((uint32_t)i, pkt); }
 void plat_usb_host_midi_to(int i) { if (i >= 0) usb_host_midi_to((uint32_t)i); }
 void plat_usb_host_dev_counts(int i, uint32_t c[4]) { usb_host_dev_counts((uint32_t)(i < 0 ? 0 : i), &c[0], &c[1], &c[2], &c[3]); }
+uint32_t plat_usb_host_dev_late(int i) { return usb_host_dev_late((uint32_t)(i < 0 ? 0 : i)); }
+void plat_usb_host_dev_outs(int i, uint32_t c[15]) { usb_host_dev_outs((uint32_t)(i < 0 ? 0 : i), c); }
+void plat_usb_host_fail_counts(uint32_t c[7]) { usb_host_fail_counts(c); }
+#if FELUCCA_USB_HOST_AUDIO
+void plat_usb_host_audio_counts(uint32_t c[31]) { usb_host_audio_counts(c); }
+void plat_usb_host_audio_out_counts(uint32_t c[8]) { usb_host_audio_out_counts(c); }
+void plat_usb_host_audio_share(int back, uint32_t c[25]) { usb_host_audio_share(back, c); }
+int32_t plat_usb_host_audio_log(int k)
+{
+    if (k < 0) {
+        usb_host_audio_log_clear();
+        return -1;
+    }
+    return (uint32_t)k < usb_host_audio_log_n() ? (int32_t)usb_host_audio_log((uint32_t)k) : -1;
+}
+#else
+void plat_usb_host_audio_counts(uint32_t c[31]) { uint32_t k; for (k = 0; k < 31u; k++) c[k] = 0; }
+void plat_usb_host_audio_out_counts(uint32_t c[8]) { uint32_t k; for (k = 0; k < 8u; k++) c[k] = 0; }
+void plat_usb_host_audio_share(int back, uint32_t c[25]) { uint32_t k; (void)back; for (k = 0; k < 25u; k++) c[k] = 0; }
+int32_t plat_usb_host_audio_log(int k) { (void)k; return -1; }
+#endif
 #else                                             /* (one device: device 0 is plat_usb_host_*, there is no device 1) */
 int plat_usb_host_dev_up(int i) { return !i && plat_usb_host_state() == USBH_CONNECTED; }
 const char *plat_usb_host_dev_name(int i) { return !i ? plat_usb_host_name() : ""; }
-void plat_usb_host_dev_raw(int i, int on) { if (!i) plat_usb_host_raw(on); }
+void plat_usb_host_dev_raw(int i, int on) { if (!i) plat_usb_host_raw(on == 1); }   /* (2, SysEx only: not in this build) */
 int plat_usb_host_dev_rx(int i, uint32_t *pkt) { return !i && plat_usb_host_rx(pkt); }
 int plat_usb_host_dev_room(int i) { return !i ? (int)plat_midi_out_room(TO_USB) : 0; }
 int plat_usb_host_dev_tx(int i, uint32_t pkt) { if (i || !plat_midi_out_room(TO_USB)) return 0; plat_midi_send(pkt, TO_USB); return 1; }
+uint32_t plat_usb_host_dev_late(int i) { (void)i; return 0; }
+void plat_usb_host_dev_outs(int i, uint32_t c[15]) { uint32_t k; (void)i; for (k = 0; k < 15u; k++) c[k] = 0; }
+void plat_usb_host_fail_counts(uint32_t c[7]) { uint32_t k; for (k = 0; k < 7u; k++) c[k] = 0; }
+void plat_usb_host_audio_counts(uint32_t c[31]) { uint32_t k; for (k = 0; k < 31u; k++) c[k] = 0; }
+void plat_usb_host_audio_out_counts(uint32_t c[8]) { uint32_t k; for (k = 0; k < 8u; k++) c[k] = 0; }
+void plat_usb_host_audio_share(int back, uint32_t c[25]) { uint32_t k; (void)back; for (k = 0; k < 25u; k++) c[k] = 0; }
+int32_t plat_usb_host_audio_log(int k) { (void)k; return -1; }
 void plat_usb_host_midi_to(int i) { (void)i; }
 void plat_usb_host_dev_counts(int i, uint32_t c[4]) { (void)i; c[0] = c[1] = c[2] = c[3] = 0; }
 #endif

@@ -157,6 +157,22 @@ static void con_bytes(const char *k, const uint8_t *d, uint32_t n)   /* "key: XX
 }
 #include "io/console_run.c"                     /* play, pause, stop, rec, proj load, heavy (Optimist's run control) */
 
+#if FELUCCA_WIFI && FELUCCA_LINK
+static void con_link(void)                      /* status: Link as it runs (read only; the jank session's check, the User,
+                                                 * 2026-12-04) */
+{
+    uint8_t id[8];
+    uint32_t k;
+    con_kv("link_on", plat_link_on());
+    con_kv("link_peers", (int32_t)plat_link_peers());
+    con_kv("link_mpb", plat_link_mpb());
+    plat_link_session(id);
+    con_puts("link_session ");
+    for (k = 0; k < 8u; k++)
+        con_hex(id[k], 2);
+    con_puts("\r\n");
+}
+#endif
 static void con_status(void)
 {
     con_puts("optimist ");
@@ -178,6 +194,9 @@ static void con_status(void)
     con_kv("cpu1_why", opt_core_dual_stat(1));
     con_kv("cpu1_jobs", opt_core_dual_stat(2));
     con_kv("cpu1_posts", opt_core_dual_stat(3));
+#endif
+#if FELUCCA_WIFI && FELUCCA_LINK
+    con_link();
 #endif
 }
 static void con_params(void)                    /* (console.c's) */
@@ -209,6 +228,202 @@ static void con_btlog(const char *p)            /* the newest N lines (default 1
 #endif
 
 /* ---- Optimist's HAL commands, on fm1-base's platform */
+#if defined(APP_USB_HOST_DEVS) && FELUCCA_LAUNCHPAD && FELUCCA_USB_HOST
+/* usbh: the two hosted devices (their turns on the one address), the audio in, the Digitone's live control */
+static void con_usbh_log(const char *p)
+{
+    int k;
+    int32_t e;
+    if (con_word(&p, "clear")) {
+        (void)plat_usb_host_audio_log(-1);
+        con_puts("log cleared\r\n");
+        return;
+    }
+    for (k = 0; (e = plat_usb_host_audio_log(k)) >= 0; k++) {   /* frame d=frames since the request c1/c2 raw counts */
+        con_dec((e >> 16) & 0x3FF);
+        con_puts(" d");
+        con_dec((e >> 26) & 7);
+        con_puts(" ");
+        con_dec(e & 0xFF);
+        con_puts("/");
+        con_dec((e >> 8) & 0xFF);
+        con_puts(k % 4 == 3 ? "\r\n" : "  |  ");
+    }
+    con_puts("\r\n");
+}
+static void con_usbh_cue(const char *p)
+{
+    uint32_t e[4];
+    int k;
+    if (con_word(&p, "clear")) {
+        (void)opt_lp_cue(-2, e);
+        con_puts("cue log cleared\r\n");
+        return;
+    }
+    if (!opt_lp_cue(-1, e)) {
+        con_puts("no live status in this build\r\n");
+        return;
+    }
+    con_kv("status_asked", (int32_t)e[0]);
+    con_kv("status_replies", (int32_t)e[1]);
+    con_kv("status_bad", (int32_t)e[2]);
+    for (k = 0; opt_lp_cue(k, e); k++) {         /* ms cue_mode(125) mode(126) mask(127-128) */
+        con_dec((int32_t)e[0]);
+        con_puts(" cue_mode ");
+        con_dec((int32_t)(e[1] >> 24));
+        con_puts(" mode ");
+        con_dec((int32_t)((e[1] >> 16) & 0xFFu));
+        con_puts(" mask 0x");
+        con_hex(e[1] & 0xFFFFu, 4);
+        con_puts("\r\n");
+    }
+}
+static void con_usbh_share(const char *p)    /* usbh share [0..9]: the shared turns, measured; a number sets the take-back */
+{
+    static const char *const SH[5] = {"back", "handed", "held_midi", "held_out", "held_cut"};
+    uint32_t c[25], k;
+    int ok = 0;
+    const uint32_t m = con_num(&p, &ok);
+    plat_usb_host_audio_share(ok ? (int)m : -1, c);
+    for (k = 0; k < 5u; k++) {
+        con_puts(SH[k]);
+        con_puts(" ");
+        con_dec((int32_t)c[k]);
+        con_puts(" ");
+    }
+    con_puts("\r\nin_at");
+    for (k = 0; k < 10u; k++) {
+        con_puts(" ");
+        con_dec((int32_t)c[5u + k]);
+    }
+    con_puts("\r\nout_at");
+    for (k = 0; k < 10u; k++) {
+        con_puts(" ");
+        con_dec((int32_t)c[15u + k]);
+    }
+    con_puts("\r\n");
+}
+static void con_usbh(const char *p)
+{
+    if (con_word(&p, "share")) {
+        con_usbh_share(p);
+        return;
+    }
+    if (con_word(&p, "cue")) {
+        con_usbh_cue(p);
+        return;
+    }
+    if (con_word(&p, "log")) {
+        con_usbh_log(p);
+        return;
+    }
+    static const char *const AUD[31] = {"on", "pkts", "frames", "errs", "empty", "dropped", "dry", "waits", "stale", "plays",
+                                        "frame_stuck", "bus_hz", "short", "long", "quiet_sent", "quiet_ok", "spills",
+                                        "spill_words", "spill_last", "nested", "peak", "raw0", "raw1",
+                                        "wrote_rx", "wrote_tx", "wrote_none", "late", "late_tx",
+                                        "tx_waits", "gap_max_ms", "fill_min"};
+    uint32_t c[31], k;
+    int32_t d[6];
+    int i;
+    for (i = 0; i < APP_USB_HOST_DEVS; i++) {
+        plat_usb_host_dev_counts(i, c);
+        con_puts("dev");
+        con_dec(i);
+        con_puts(plat_usb_host_dev_up(i) ? " up " : " down ");
+        con_puts(plat_usb_host_dev_name(i));
+        con_puts(" turns ");
+        con_dec((int32_t)c[0]);
+        con_puts(" naks ");
+        con_dec((int32_t)c[1]);
+        con_puts(" cut ");
+        con_dec((int32_t)c[2]);
+        con_puts(" pkts ");
+        con_dec((int32_t)c[3]);
+        con_puts(" late ");
+        con_dec((int32_t)plat_usb_host_dev_late(i));
+        plat_usb_host_dev_outs(i, c);
+        con_puts(" outs ");
+        con_dec((int32_t)c[0]);
+        con_puts(" resent ");
+        con_dec((int32_t)c[1]);
+        con_puts(" waiting ");
+        con_dec((int32_t)c[2]);
+        con_puts(" on ");
+        con_dec((int32_t)c[3]);
+        con_puts(" off ");
+        con_dec((int32_t)c[4]);
+        con_puts(" cc_on ");
+        con_dec((int32_t)c[5]);
+        con_puts(" cc_off ");
+        con_dec((int32_t)c[6]);
+        con_puts("\r\n   in empty ");
+        con_dec((int32_t)c[7]);
+        con_puts(" zero ");
+        con_dec((int32_t)c[8]);
+        con_puts(" data ");
+        con_dec((int32_t)c[9]);
+        con_puts(" last_n ");
+        con_dec((int32_t)c[10]);
+        con_puts(" last 0x");
+        con_hex(c[11], 8);
+        con_puts(" 0x");
+        con_hex(c[12], 8);
+        con_puts(" foreign ");
+        con_dec((int32_t)c[13]);
+        con_puts(" park_errs ");
+        con_dec((int32_t)c[14]);
+        con_puts("\r\n");
+    }
+    plat_usb_host_audio_counts(c);
+    con_puts("audio");
+    for (k = 0; k < 31u; k++) {
+        con_puts(" ");
+        con_puts(AUD[k]);
+        con_puts(k == 21u || k == 22u ? " 0x" : " ");
+        if (k == 21u || k == 22u)
+            con_hex(c[k], 8);                           /* (the raw bytes, little-endian words) */
+        else
+            con_dec((int32_t)c[k]);
+    }
+    con_puts("\r\n");
+    {                                           /* the FM-1's own sound to the device */
+        static const char *const OUT[8] = {"on", "pkts", "frames", "dry", "dropped", "busy", "puts", "peak"};
+        plat_usb_host_audio_out_counts(c);
+        con_puts("audio_out");
+        for (k = 0; k < 8u; k++) {
+            con_puts(" ");
+            con_puts(OUT[k]);
+            con_puts(" ");
+            con_dec((int32_t)c[k]);
+        }
+        con_puts("\r\n");
+    }
+    plat_usb_host_fail_counts(c);
+    con_puts("ended out_stall ");
+    con_dec((int32_t)c[0]);
+    con_puts(" out_err ");
+    con_dec((int32_t)c[1]);
+    con_puts(" in_stall ");
+    con_dec((int32_t)c[2]);
+    con_puts(" in_err ");
+    con_dec((int32_t)c[3]);
+    con_puts(" line ");
+    con_dec((int32_t)c[4]);
+    con_puts(" in_errs ");
+    con_dec((int32_t)c[5]);
+    con_puts(" last_in_err_csr 0x");
+    for (k = 0; k < 3u; k++)
+        con_puts((const char[2]){"0123456789ABCDEF"[(c[6] >> (8u - 4u * k)) & 15u], 0});
+    con_puts("\r\n");
+    opt_lp_diag(d);
+    con_kv("launchpad_dev", d[0]);
+    con_kv("digitone_dev", d[1]);
+    con_kv("live_on_sent", d[2]);
+    con_kv("live_on_full", d[3]);
+    con_kv("poll_gap_max_ms", d[4]);             /* (the main loop's pace at the Launchpad, since the last usbh) */
+    con_kv("polls", d[5]);
+}
+#endif
 static void con_dbg(void)
 {
     static const char *const PORT[3] = {"usb", "trs", "ble"};
@@ -592,6 +807,10 @@ static void con_exec(const char *p)
         con_params();
     else if (con_word(&p, "dbg"))
         con_dbg();
+#if defined(APP_USB_HOST_DEVS) && FELUCCA_LAUNCHPAD && FELUCCA_USB_HOST
+    else if (con_word(&p, "usbh"))
+        con_usbh(p);
+#endif
 #if OPT_CON_EXTRA
     else if (con_word(&p, "cpu1"))
         con_cpu1();

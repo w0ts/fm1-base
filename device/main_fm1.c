@@ -115,6 +115,13 @@ static void render_block(int32_t *o)                /* ALNK0: one half, measured
                 continue;
             uac_mix(o + 2u * k, REND_FRAMES, gain, master_pos, full, usb_play_q12, route);   /* the USB
                                                      * recording, then the computer's audio, then MASTER if full */
+#if FELUCCA_USB_HOST && FELUCCA_USB_HOST_AUDIO
+            usb_host_audio_out_put(o + 2u * k, REND_FRAMES);   /* the FM-1's own sound to the device first (never what
+                                                         * comes in: no loop), then its audio in place of it */
+            (void)usb_host_audio_play(o + 2u * k, REND_FRAMES, gain);   /* a hosted device's audio (the Digitone's
+                                                     * cue) in place of the FM-1's own, at MASTER (the User, 2026-12-04:
+                                                     * only the cue on the FM-1's headphones) */
+#endif
 #if FM1B_BT_AUDIO
 #ifdef APP_BT_FRAMES
             bta_streamed = (uint8_t)own_bta_feed(app_bt_frames(o + 2u * k, REND_FRAMES), REND_FRAMES);   /* (the app's
@@ -278,6 +285,13 @@ void fm1_timer5_irq(void)
             uac_service();
 #endif
     }
+#if FELUCCA_USB_HOST && FELUCCA_USB_HOST_AUDIO
+    /* the host's audio in: every tick (0.1 ms), in the render or not, but for the ticks usb_poll runs (it services the
+     * stream itself). At 2 kHz, 1.6 % of the Digitone's packets were taken a frame late and lost (cue13, 2026-12-04), as
+     * usb_audio_channels' stream above was */
+    if (fm1b_dbg.in_audio || !usb_due)
+        usb_host_audio_nested();
+#endif
 #if FELUCCA_UAC && FELUCCA_UAC_CH > 2
     /* usb_audio_channels: every tick (0.1 ms: TIMER5 stays at 10 kHz whatever input_hz), nested in the render or not
      * (outside it, but for the ticks usb_poll runs: it services the stream itself). A packet of 10 channels takes ~0.6 ms on the bus: polled at 2 kHz, the next

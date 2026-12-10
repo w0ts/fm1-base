@@ -178,6 +178,7 @@ void plat_link_enable(int on)
 int plat_link_on(void) { return lko.on; }
 uint32_t plat_link_peers(void) { return lko.on ? lk_peers(OWN_LK) : 0u; }
 int32_t plat_link_mpb(void) { return lko.on ? lk_mpb(OWN_LK) : lko.mpb; }
+void plat_link_session(uint8_t id[8]) { uint32_t k; for (k = 0; k < 8u; k++) id[k] = lko.on ? OWN_LK->sess[k] : 0u; }
 int64_t plat_link_beat_at(int64_t us) { return lko.on ? lk_beat_at(OWN_LK, us) : -1; }
 int64_t plat_link_time_at(int64_t ub) { return lko.on ? lk_time_at(OWN_LK, ub) : 0; }
 int plat_link_playing(void) { return lko.on && lk_playing(OWN_LK); }

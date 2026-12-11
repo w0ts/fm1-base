@@ -1032,14 +1032,21 @@ int plat_sd_read(uint32_t sector, void *buf, uint32_t n);         /* n sectors i
                                                                     * may be thousands of them */
 int plat_sd_write(uint32_t sector, const void *buf, uint32_t n);  /* n sectors from buf: 0 or SD_E_* */
 /* the kinds of a failed transfer (plat_sd_info why[]): only a damaged block (a CRC error) steps the clock down */
-enum { SD_WHY_TOKEN, SD_WHY_SILENT, SD_NWHY };   /* an error token; no block within SD_SILENT_MS (the card
-                                    * busy). The rest of the retries: a command refused, a run's end refused */
+enum { SD_WHY_TOKEN, SD_WHY_SILENT, SD_WHY_GARBLED, SD_NWHY };   /* an error token; no block within SD_SILENT_MS
+                                    * (the card busy); a start token misread (neither 0xFE nor an error token: the
+                                    * signal, as a CRC error). The rest of the retries: a command refused, a run's end
+                                    * refused */
 typedef struct {
     uint32_t sectors, khz;          /* the size; SPI1's clock for the card now (it steps down after errors) */
     uint32_t crc_errors, retries, timeouts;   /* since power-on: blocks damaged, transfers tried again, waits given up */
     uint32_t why[SD_NWHY];          /* since power-on, each failure by its kind (SD_WHY_*; CRC errors above) */
     uint8_t token;                  /* the last error token the card sent (0: none yet) */
     uint8_t hc, dma, ver;           /* SDHC / SDXC; reads by DMA (else byte by byte); the card's spec, 1 or 2 */
+    uint8_t hs;                     /* 1: the card in High Speed (CMD6), its data on the rising edge */
+    uint32_t slow_us, slow_ms;      /* the longest card session since power-on (us, to the ms), and when (plat_ms) */
+    uint32_t lend_us, lend_ms;      /* the longest the LCD waited for the card to give SPI1 back, and when */
+    uint32_t stops, stop_late, stop_bad, stop_raw;   /* CMD12s: all; answered a byte late or more; answered badly
+                                                      * (and the last four such answers) */
 } plat_sd_info_t;
 void plat_sd_info(plat_sd_info_t *i);
 /* streams, for an app that moves many blocks a few at a time from its main loop (samples played from the card, a
@@ -1259,11 +1266,15 @@ int app_stats_quiet(void);
  * is on and the app sets none). With either kind of file, int app_file_busy(void) (1: no write or delete now).
  * Files that are not store objects come after them (APP_FILES): int app_file(i, plat_file_info_t *f) (file i: 0 = there, -1 past the last), app_file_read(i,
  * off, dst, n), app_file_begin(i, size), app_file_write(i, off, src, n) (in order), app_file_commit(i, size, crc) (all
- * of it came, its CRC-32 checked: make it current), app_file_delete(i) (0 = done each), app_file_busy() (1: no write or
- * delete now, playing). The name app_file gives stays valid until its next call. APP_FILE_COUNT (optional): uint32_t
+ * of it came, its CRC-32 checked: make it current), app_file_delete(i) (0 = done each; APP_FILE_READ_BUSY (optional):
+ * app_file_read's 1 is not now, the read or sum answered busy), app_file_busy() (1: no write or delete now, playing). The name app_file gives stays valid until its next call. APP_FILE_COUNT (optional): uint32_t
  * app_file_count(void), how many files there are, for an app whose app_file is costly (each request asks it once
  * then, not once a file). plat_file_* (above) keeps a file in the data area for an app that has nowhere else.
  * Its parameters (APP_PARAMS; APP_PARAM_MAX the most, 64 by default): int app_param(i, plat_param_t *p) (parameter i: 0
  * = there, -1 past the last), const char *app_param_group(g) (0 past the last), int32_t app_param_get(i),
- * int32_t app_param_set(i, v) (v within min .. max; -> the value now). Main loop: a value the render reads is shared
- * as the app's own UI shares it */
+ * int32_t app_param_set(i, v) (v within min .. max; -> the value now). APP_PARAM_EPOCH n (optional): uint32_t
+ * app_param_epoch(void), a new number when the parameters from index n on changed meaning (another engine's): watching
+ * takes them anew, none sent as a change. APP_PARAM_COUNT and APP_PARAM_FIND (optional): uint32_t
+ * app_param_count(void) and int app_param_find(uint32_t id) (its index, -1 none), for an app whose app_param is costly
+ * (a request asks them once, not each parameter in turn; with the count, watching describes only what changed). Main
+ * loop: a value the render reads is shared as the app's own UI shares it */

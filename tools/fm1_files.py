@@ -34,6 +34,7 @@ import fm1_install as I  # noqa: E402
 import fm1_backup as B  # noqa: E402
 
 LIST, STAT, READ, WRITE, DELETE, RENAME, MKDIR = range(0x70, 0x77)
+STAT_WAIT = 300.0                         # (a stat's CRC: ~1.5 s a MB on the card; a 100 MB file ~150 s)
 OK, E_CARD, E_NONE, E_IO, E_BAD, E_OFFSET, E_EXISTS = range(7)
 WHY = {E_CARD: "no card in the FM-1", E_NONE: "no such file or folder", E_IO: "the card could not be read or written",
        E_BAD: "the FM-1 did not understand the request (a firmware without card_files?)", E_OFFSET: "out of order",
@@ -57,11 +58,15 @@ class Card:
     def __init__(self, link, timeout=5.0):
         self.link, self.timeout = link, timeout
 
-    def ask(self, cmd, body):
-        """one request -> its answer's body (status first); the request again once when no answer comes"""
-        for _ in range(2):
+    def ask(self, cmd, body, wait=None):
+        """one request -> its answer's body (status first); the request again once when no answer comes. A stat
+        reads the whole file for its CRC (~1.5 s a MB): it waits STAT_WAIT and is never sent again, so no second
+        stat holds up the requests after it (a rename sent twice behind one deleted the file it had just made).
+        wait: how long to wait for the answer instead (probe's)"""
+        once = cmd == STAT
+        for _ in range(1 if once else 2):
             self.link.send(B.frame(cmd, body))
-            end = time.monotonic() + self.timeout
+            end = time.monotonic() + (wait if wait is not None else max(self.timeout, STAT_WAIT) if once else self.timeout)
             while time.monotonic() < end:
                 pkt = self.link.read(0.05)
                 if pkt is None:
@@ -72,6 +77,11 @@ class Card:
                 if f and f[0] == cmd and f[1]:
                     return bytes(f[1])
         raise FilesError(-1, "the FM-1 does not answer (a firmware without card_files?)")
+
+    def probe(self):
+        """the FM-1 answers card requests, a card in or not (the root's stat: no CRC to read, so the usual wait, not
+        STAT_WAIT's: a firmware without card files never answers)"""
+        self.ask(STAT, z("/"), self.timeout)
 
     def check(self, a, path):
         if a[0] != OK:
@@ -194,6 +204,11 @@ def main(argv=None, backend=None, out=sys.stdout):
         print(e, file=sys.stderr)
         return 3
     card = Card(dev.link)
+    try:
+        card.probe()
+    except FilesError as e:
+        print(e, file=sys.stderr)
+        return 3
 
     def bar(n, total):
         print(f"\r{n} of {total} bytes\033[K", end="", file=out, flush=True)

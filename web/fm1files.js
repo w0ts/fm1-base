@@ -50,6 +50,7 @@ export function cfCrc32(d) {
   return (c ^ 0xFFFFFFFF) >>> 0;
 }
 
+const STAT_WAIT = 300000;                     // (a stat's CRC: ~1.5 s a MB on the card; a 100 MB file ~150 s)
 export const CF = { LIST: 0x70, STAT: 0x71, READ: 0x72, WRITE: 0x73, DELETE: 0x74, RENAME: 0x75, MKDIR: 0x76 };
 export const CF_E = { CARD: 1, NONE: 2, IO: 3, BAD: 4, OFFSET: 5, EXISTS: 6 };
 const WHY = { 1: "There's no card in the FM-1.", 2: "No such file or folder on the card.",
@@ -93,14 +94,18 @@ export class CardFiles {
   constructor(link, timeout = 3000) { this.link = link; this.timeout = timeout; }
   close() { if (this.link.close) this.link.close(); }
 
-  // one request -> its answer's body (status first); sent again once when no answer comes
-  async ask(cmd, body) {
+  // one request -> its answer's body (status first); sent again once when no answer comes. A stat reads the whole
+  // file for its CRC (~1.5 s a MB): it waits STAT_WAIT and is never sent again, so no second stat holds up the
+  // requests after it (a rename sent twice behind one deleted the file it had just made). wait: how long to wait for
+  // the answer instead (findCard's probe: a firmware without card files never answers it)
+  async ask(cmd, body, wait) {
     if (body.length > BODY_MAX) throw new CardError(CF_E.BAD, "The request is too long for the FM-1.");
     const sent = cfFrame(cmd, body), echo = (p) => p.length === sent.length && p.every((b, i) => b === sent[i]);
     if (this.link.q) this.link.q.length = 0;   // (an earlier request's late answer: never taken for this one's)
-    for (let t = 0; t < 2; t++) {
+    const once = cmd === CF.STAT;
+    for (let t = 0; t < (once ? 1 : 2); t++) {
       this.link.send(sent);
-      for (const end = Date.now() + this.timeout; Date.now() < end;) {
+      for (const end = Date.now() + (wait ?? (once ? Math.max(this.timeout, STAT_WAIT) : this.timeout)); Date.now() < end;) {
         const p = await this.link.read(end - Date.now());
         if (!p) break;
         if (echo(p)) continue;                // (a loopback port, macOS's IAC Driver say: the request itself, not an answer)
@@ -194,7 +199,7 @@ export async function findCard(midi, want = () => true, timeout = 600) {
     try { await p.input.open(); await p.output.open(); } catch (_) { continue; }
     const c = new CardFiles(new PortLink(p.input, p.output), timeout);
     try {
-      const a = await c.ask(CF.STAT, z("/"));
+      const a = await c.ask(CF.STAT, z("/"), timeout);   // (the root: no CRC to read, so no long stat wait)
       if (a[0] > CF_E.EXISTS) throw new Error("not a card's answer");   // (any status of the card's: the FM-1, a card in or not)
       c.timeout = 3000;
       return c;

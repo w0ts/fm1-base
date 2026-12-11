@@ -89,9 +89,10 @@ knows and ignores the rest.
 A file is a named object the app exposes, by index 0 .. count - 1: the store objects it lists (`APP_FILE_OBJS`) first,
 in its order, then its own files (`APP_FILES`) (the name is what a computer keeps:
 an index may name another file after the app's list changed). The first body byte is the operation; every answer is
-`op, status, u16 index, ...`. Status: 0 ok, 1 busy (the app plays: stop first), 2 no such file, 3 not allowed (read
-only, not deletable), 4 out of range (offset, size above the file's room), 5 CRC-32 mismatch, 6 the flash refused, 7 out
-of order (no write begun for this file, or a gap), 8 a malformed request, 9 an unknown operation.
+`op, status, u16 index, ...`. Status: 0 ok, 1 busy (the app plays: stop first; a read too, if the app says so:
+`APP_FILE_READ_BUSY`), 2 no such file, 3 not allowed (read only, not deletable), 4 out of range (offset, size above
+the file's room), 5 CRC-32 mismatch, 6 the flash refused, 7 out of order (no write begun for this file, or a gap), 8 a
+malformed request, 9 an unknown operation.
 
 | op | request (after op) | answer (after op, status, index) |
 | --- | --- | --- |
@@ -130,10 +131,14 @@ read only). An enum's labels are for min .. max in order.
 | 5 watch | u8 1 on, 0 off | u8 on |
 | 6 changed (device -> computer) | | u8 n, n x (u16 id, i32 value) |
 
-Statuses as for files. While watched, the device looks at every value 20 times a second and sends what changed (on the
+Statuses as for files. While watched, the device looks at every value 20 times a second (32 a pass of the main loop: a long table never
+holds up the inputs) and sends what changed (on the
 panel, by MIDI, by the app itself) in op 6 frames, 16 values a frame, when the SysEx ring has room (never waiting: the
 music first). A set from the computer is not sent back. Watching ends with watch 0, a new USB connection, or 10 s without
-any request: a page keeps it with watch 1 every few seconds.
+any request: a page keeps it with watch 1 every few seconds. An app whose table changes (`APP_PARAM_EPOCH`: another
+engine, other parameters past the first few) says so with a new epoch; the values from there on are then taken as
+the computer has them, and none goes out: what changed the table (a parameter before them, say) is sent as any change,
+and on seeing it the computer asks info again.
 
 ## The app's side
 
@@ -177,7 +182,9 @@ the store objects in the list, and the two kinds may be used together:
 
 #define APP_FILES                                  /* files: */
 int app_file(uint32_t i, plat_file_info_t *f);     /* file i (0..): 0 = there (name, kind, flags, size, room); -1 past the last */
-int app_file_read(uint32_t i, uint32_t off, uint8_t *dst, uint32_t n);    /* 0 = read */
+int app_file_read(uint32_t i, uint32_t off, uint8_t *dst, uint32_t n);    /* 0 = read, else it failed; with */
+#define APP_FILE_READ_BUSY                         /* (optional) 1 = not now (the app plays: a read or a sum answers
+                                                      busy, as a write does), any other = it failed */
 int app_file_begin(uint32_t i, uint32_t size);     /* a new content of size bytes is coming: 0 = ready */
 int app_file_write(uint32_t i, uint32_t off, const uint8_t *src, uint32_t n);   /* in order; 0 = written */
 int app_file_commit(uint32_t i, uint32_t size, uint32_t crc);   /* all of it came, CRC-32 checked: make it current */
@@ -192,6 +199,13 @@ int app_param(uint32_t i, plat_param_t *p);        /* parameter i (0..): 0 = the
 const char *app_param_group(uint32_t g);           /* group g's name; 0 past the last */
 int32_t app_param_get(uint32_t i);
 int32_t app_param_set(uint32_t i, int32_t v);      /* -> the value now */
+#define APP_PARAM_EPOCH 1                          /* optional: parameters from this index on change meaning (another */
+uint32_t app_param_epoch(void);                    /* engine's): a new number when they did; watching takes them anew */
+#define APP_PARAM_COUNT                            /* optional: uint32_t app_param_count(void), how many there are, and */
+#define APP_PARAM_FIND                             /* int app_param_find(uint32_t id), its index (-1 none): for an app
+                                                      whose app_param is costly (a get, a set and an info ask them once,
+                                                      not each parameter in turn; with the count, watching describes
+                                                      only a value that changed) */
 ```
 
 All of it runs in the main loop (a request is taken where the update's handshake is). A value the render reads is the

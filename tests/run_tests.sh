@@ -190,6 +190,8 @@ run ram-run "$PY" tests/ram_run_test.py
 run romref "$PY" tests/romref_test.py
 # fm1.toml cpu2_stack (tools/build.py cpu2_stack_flags): the second core's job stack, its range and its stop message
 run cpu2-stack "$PY" tests/cpu2_stack_test.py
+# the build's note on 64-bit multiplies beside loads (tools/build.py mul64_near_loads): what counts as the product used
+run mul64-note "$PY" tests/mul64_note_test.py
 # fm1.toml bt_audio_jobs (tools/build.py bta_jobs_flags): needs cpu2, refused with cpu2_fallback
 run bta-jobs-flags "$PY" tests/bta_jobs_flags_test.py
 # app.h APP_RES_BASE against the app area's end (tools/build.py res_base): a region inside the app area stops the build
@@ -443,7 +445,8 @@ run stack-c1 sh -c "$CC -std=c99 -Wall -Wextra -Werror -Wno-unused-function -O2 
     $OUT/stack_c1_test"
 run host-dbgstats sh -c "mkdir -p $OUT/dbgstats && $H/template_host tests/dbgstats.txt $OUT/dbgstats && \
     $PY tests/dbgstats_host_test.py $H/template_host $OUT/dbgstats"
-# the companion services (device/companion.c) in the host simulator, through tools/fm1_companion.py: tests/companion_app
+# the companion services (device/companion.c) in the host simulator, through tools/fm1_companion.py: tests/companion_app,
+# and tests/companion_hooks_app for the parameters' optional hooks (APP_PARAM_EPOCH ...)
 run companion "$PY" tests/companion_test.py $OUT/companion
 # the companion page's zip files (web/companion/zip.js: "Back up all" and its restore) under node, read by Python's zipfile too
 if command -v node >/dev/null 2>&1; then

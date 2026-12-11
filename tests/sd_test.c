@@ -153,6 +153,7 @@ int main(int argc, char **argv)
     CHECK(plat_sd_state() == 1 && plat_sd_sectors() == 131072);
     plat_sd_info(&in);
     CHECK(in.khz == 20000 && in.dma == 1 && in.hc == 1 && in.ver == 2);
+    CHECK(in.hs == 1 && sdm.hs == 1);                      /* High Speed (CMD6) taken */
     raw_test("SDHC");
     fs_test(FM_FAT32, argc > 1 ? argv[1] : 0);
 
@@ -161,6 +162,11 @@ int main(int argc, char **argv)
     CHECK(plat_sd_start() == SD_E_NOFS);
     plat_sd_info(&in);
     CHECK(in.hc == 0 && in.ver == 2 && in.sectors == 65536);
+    card(65536, 0, 1);                                     /* (one that doesn't offer High Speed: started as before) */
+    sdm.no_hs = 1;
+    CHECK(plat_sd_start() == SD_E_NOFS);
+    plat_sd_info(&in);
+    CHECK(in.hs == 0 && sdm.hs == 0 && in.sectors == 65536 && in.khz == 20000);
     raw_test("SDSC v2");
     fs_test(FM_FAT, 0);
 
@@ -168,7 +174,7 @@ int main(int argc, char **argv)
     card(32768, 0, 0);
     CHECK(plat_sd_start() == SD_E_NOFS);
     plat_sd_info(&in);
-    CHECK(in.ver == 1 && in.sectors == 32768);
+    CHECK(in.ver == 1 && in.sectors == 32768 && in.hs == 0);   /* (a v1 card: no CMD6) */
     raw_test("SDSC v1");
     fs_test(FM_FAT, 0);
 
@@ -204,6 +210,33 @@ int main(int argc, char **argv)
         CHECK(in.khz == 15000);                            /* two failures in a row: a step down */
         sdm.flip_next = 10;
         CHECK(plat_sd_read(7, r, 1) == SD_E_CRC);          /* never right: an error, not wrong data */
+    }
+
+    printf("sd: start tokens garbled now and then: a step down at the 16th in a minute; error tokens: none\n");
+    card(131072, 1, 1);
+    CHECK(plat_sd_start() == SD_E_NOFS);
+    {
+        int k, ok = 1;
+        plat_sd_info(&in);
+        const uint32_t g0 = in.why[SD_WHY_GARBLED], c0 = in.crc_errors;
+        for (k = 0; k < 20; k++) {                         /* (the card's own errors: a slower clock wouldn't help) */
+            sdm.tok_next = 1;
+            ok &= plat_sd_read(8, r, 1) == 0 && !memcmp(r, sdm.img + 8 * 512, 512);
+            ok &= plat_sd_read(9, r, 1) == 0;
+        }
+        plat_sd_info(&in);
+        CHECK(ok && in.khz == 20000 && in.why[SD_WHY_TOKEN] >= 20);
+        for (k = 0; k < 15; k++) {                         /* (garbled, never two in a row) */
+            sdm.garble_next = 1;
+            ok &= plat_sd_read(8, r, 1) == 0 && !memcmp(r, sdm.img + 8 * 512, 512);
+            ok &= plat_sd_read(9, r, 1) == 0;
+        }
+        plat_sd_info(&in);
+        CHECK(ok && in.khz == 20000 && in.why[SD_WHY_GARBLED] == g0 + 15 && in.crc_errors == c0);
+        sdm.garble_next = 1;
+        CHECK(plat_sd_read(8, r, 1) == 0 && !memcmp(r, sdm.img + 8 * 512, 512));
+        plat_sd_info(&in);
+        CHECK(in.khz == 15000);                            /* the 16th: a step down */
     }
 
     printf("sd: the card as a USB drive\n");

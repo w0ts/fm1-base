@@ -19,11 +19,13 @@ static struct {
     uint32_t sectors;
     int hc, v2, absent, dma_bad, flip_next, stuck;   /* stuck: DO held low, nothing heard (a wedged card) */
     int tok_next;                       /* the next n blocks read come as an error token (0x01: a card error) */
+    int garble_next;                    /* the next n blocks' start tokens arrive garbled (0x70: the signal) */
     int wflip_next, rej12;              /* the next n written blocks arrive damaged; the next n CMD12s refused (the
                                          * stream goes on) */
     uint32_t wflips;                    /* written blocks damaged so far (their CRC16 refused on purpose) */
     uint32_t busy_talk;                 /* bytes other than 0xFF sent while busy (unheard: a command lost) */
     uint32_t max_khz;                   /* 0: any clock */
+    int no_hs, hs;                      /* High Speed (CMD6): not offered; switched to */
     int nac;                            /* 0xFF bytes before each block read (its access time; up to 3000) */
     /* state */
     int idle, crc_on, acmd, init_left, open, sel;
@@ -97,6 +99,13 @@ static void sdm_block(const uint8_t *d, int n)  /* a data block out: token, data
 
 static void sdm_read_next(void)
 {
+    if (sdm.garble_next > 0) {          /* (a start token misread on a fast clock: no block follows it here) */
+        sdm.garble_next--;
+        sdm_put(0xFF);
+        sdm_put(0x70);
+        sdm.phase = SDM_IDLE;
+        return;
+    }
     if (sdm.tok_next > 0) {
         sdm.tok_next--;
         sdm_put(0xFF);
@@ -223,6 +232,21 @@ static void sdm_command(void)
         }
         sdm_r1(0);
         sdm_block(csd, 16);
+        return;
+    }
+    case 6: {                           /* SWITCH_FUNC: a 64-byte status; group 1 function 1 (High Speed) offered
+                                         * by a v2 card unless no_hs; mode 1 (arg bit 31) switches to it */
+        uint8_t st[64] = {0};
+        if (!sdm.v2) {
+            sdm_r1(0x04);
+            return;
+        }
+        st[13] = sdm.no_hs ? 1u : 3u;   /* (group 1's functions: 0 always, 1 when offered) */
+        st[16] = (uint8_t)(sdm.no_hs ? 0x0Fu : 1u);   /* (the function picked: 1, or 0xF "can't") */
+        if (arg >> 31 && !sdm.no_hs && (arg & 0xFu) == 1u)
+            sdm.hs = 1;
+        sdm_r1(0);
+        sdm_block(st, 64);
         return;
     }
     case 13:

@@ -612,6 +612,21 @@ static void con_sd_mhz(uint32_t khz)                    /* " 15 MHz", " 8.6 MHz"
     con_puts(" MHz");
 }
 
+static void con_sd_pump(void)                       /* sd pump: 2 MiB of the card's middle read as fast as plat_sd_read
+                                                     * goes, 1 then 8 sectors a call (reads only; nothing playing) */
+{
+    static uint8_t buf[8u * 512u] __attribute__((aligned(4)));
+    uint32_t pass, at, t0, ms, bad = 0, base = plat_sd_sectors() / 2u & ~7u;
+    for (pass = 1u; pass <= 8u; pass += 7u) {
+        t0 = plat_ms();
+        for (at = 0; at < 4096u; at += pass)                /* (4096 sectors: 2 MiB) */
+            bad += plat_sd_read(base + at, buf, pass) != 0;
+        ms = plat_ms() - t0 + 1u;
+        con_kv(pass == 1u ? "KB/s 1 a call" : "KB/s 8 a call", (int32_t)(2048u * 1000u / ms));
+    }
+    con_kv("errors", (int32_t)bad);
+}
+
 static void con_sd_diag(void)                       /* sd diag: plat_sd_info */
 {
     plat_sd_info_t i;
@@ -621,6 +636,7 @@ static void con_sd_diag(void)                       /* sd diag: plat_sd_info */
     con_puts("\r\n");
     con_kv("dma", i.dma);
     con_kv("sdhc", i.hc);
+    con_kv("hs", i.hs);                             /* (1: the card in High Speed, CMD6) */
     con_kv("spec", i.ver);
     con_kv("sectors", (int32_t)i.sectors);
     con_kv("crc errors", (int32_t)i.crc_errors);
@@ -687,6 +703,10 @@ static void con_sd_cmd(const char *p)
     }
     if (con_word(&p, "irq")) {
         con_sd_irq();
+        return;
+    }
+    if (con_word(&p, "pump")) {
+        con_sd_pump();
         return;
     }
 #if FELUCCA_SD_FATFS && defined(SDX_STATS) && SDX_STATS

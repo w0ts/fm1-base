@@ -149,6 +149,8 @@ def dim_header(flags, path):
     rows = {0: 124, 1: 62, 2: 31, 3: 16}.get(flags.get("FELUCCA_CANVAS_STRIP", 2))
     if rows:                                   # (CANVAS_STRIP: the canvas's rows for the platform's units too, app.h)
         text += f"#define OPT_CANVAS_ROWS {rows}u\n"
+    if "LCD_BAUD" in flags:                    # (the panel's clock for device/lcd.c, which sees no felucca_config.h)
+        text += f"#ifndef LCD_BAUD\n#define LCD_BAUD {str(flags['LCD_BAUD']).rstrip('u')}u\n#endif\n"
     if not path.exists() or path.read_text() != text:
         path.write_text(text)
 

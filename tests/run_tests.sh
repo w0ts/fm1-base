@@ -44,6 +44,8 @@ done
 # the battery's slow average (device/batt_filter.h): exact on a constant reading, follows small steps (the old / 16 stopped
 # up to 15 counts away)
 run batt-filter sh -c "$CC -std=c11 -O2 -Wall -Wextra -Werror -Idevice -o $OUT/batt_filter_test tests/batt_filter_test.c && $OUT/batt_filter_test"
+# the boot guard's count of failed starts (device/bootguard.h): another build's words read as it, two builds in turn
+run bootguard sh -c "$CC -std=c99 -O2 -Wall -Wextra -Werror -o $OUT/bootguard_test tests/bootguard_test.c && $OUT/bootguard_test"
 run trs sh -c "$CC -O2 -w -Ibsp/chip -Ibsp/boards/fm1 -Idevice -o $OUT/trs_test tests/trs_test.c && $OUT/trs_test"
 # USB audio around a render block (device/uac_mix.h) on felucca-bsp's usb.c: the recording without the computer's audio,
 # the computer's at plat_usb_play_gain and MASTER, muted still read; and without usb_audio_out
@@ -122,6 +124,12 @@ run sd-stream sh -c "$CC -std=c99 -O2 -Wall -Wextra -Werror -Wno-unused-function
     -o $OUT/sd_stream_test tests/sd_stream_test.c && $OUT/sd_stream_test"
 run sd-stream-ahead sh -c "$CC -std=c99 -O2 -Wall -Wextra -Werror -Wno-unused-function -DPLAT_HOST -DFM1B_SD_AHEAD=16 -DFM1B_SD_FINE=1 \
     -Iinclude -Ilib -Itests -o $OUT/sd_stream_ahead_test tests/sd_stream_test.c && $OUT/sd_stream_ahead_test"
+# a USB drive as the card (device/usbdisk.c, drive.c; fm1.toml usb_drive): SCSI on a model of a stick behind
+# felucca-bsp's bulk-only transport, beside the m-card's model, FatFs on both in turn; streams, faults, the drive pulled
+run usbdisk sh -c "$CC -std=c99 -O2 -Wall -Wextra -Werror -Wno-unused-function -DPLAT_HOST -DFF_USE_MKFS=1 -Iinclude -Ilib \
+    -Itests -o $OUT/usbdisk_test tests/usbdisk_test.c && $OUT/usbdisk_test && \
+    $CC -std=c99 -O2 -Wall -Wextra -Werror -Wno-unused-function -DPLAT_HOST -DFF_USE_MKFS=1 -DFM1B_SD_PROF=1 -Iinclude \
+    -Ilib -Itests -o $OUT/usbdisk_prof_test tests/usbdisk_test.c && $OUT/usbdisk_prof_test"
 # card samples' streams (lib/cards: card.c, cstream.c, dd4enc.c) on a FAT volume in memory with a model of the FM-1's
 # time: every WAV format played back exactly, loops, pitch, fragments, packing; timing cases that must play clean;
 # then with the read ahead (fm1.toml sd_read_ahead)
@@ -149,6 +157,10 @@ run card-files sh -c "FM1B_CARD_FILES=1 $PY tools/build.py examples/sd --host >/
     $OUT/sd_test $OUT/sd_card.img >/dev/null && \
     node tests/card_files_web_test.mjs examples/sd/build/host/sd_host $OUT/sd_card.img && \
     $PY tools/build.py examples/sd --host >/dev/null"
+# the same calls on a drive plugged into the computer (web/fm1files.js DriveFiles), on a drive in memory
+run drive-files node tests/drive_files_web_test.mjs
+# the remote over Bluetooth (device/ble_remote.h): SysEx packets from the link into a frame, answers into packets
+run ble-remote sh -c "$CC -std=c99 -O2 -Wall -Wextra -Werror -o $OUT/ble_remote_test tests/ble_remote_test.c && $OUT/ble_remote_test"
 run storage-pool sh -c "$CC -O2 -std=c99 -Wall -Wextra -Werror -Wno-unused-function -o $OUT/storage_pool_test \
     tests/storage_pool_test.c && $OUT/storage_pool_test"     # the pool (APP_STORE_POOL): the move, saves, cuts
 # the same with app.h APP_STORE_BOUNCE: the boot's move, the placeholders and the previous copy through the one page
@@ -167,6 +179,8 @@ run boot-pack sh tests/boot_pack_test.sh               # the boot's LZMA load im
 # the firmwares not on fm1-base): the protocol, the SAY frames, ann_later's settling
 run announce sh -c "$CC -std=c99 -Wall -Wextra -Werror -Wno-unused-function -o $OUT/announce_test tests/announce_test.c && \
     $OUT/announce_test"
+# the halves the render missed, made up while Bluetooth audio streams (device/bt_catch.c)
+run bt-catch sh -c "$CC -std=c99 -Wall -Wextra -Werror -O2 -Idevice -o $OUT/bt_catch_test tests/bt_catch_test.c && $OUT/bt_catch_test"
 # the half rendered aside (device/audio_commit.c) over a simulated audio DMA: copied only while its half is free
 run audio-commit sh -c "$CC -std=c99 -Wall -Wextra -Werror -O2 -Idevice -o $OUT/audio_commit_test \
     tests/audio_commit_test.c && $OUT/audio_commit_test"
@@ -240,6 +254,8 @@ run backup-noroom sh -c "$CC -std=c99 -Wall -Wextra -Werror -Wno-unused-function
     -o $OUT/backup_noroom_test tests/backup_test.c && $OUT/backup_noroom_test"   # a pool with no room to stage (rs_late)
 run backup-appbuf sh -c "$CC -std=c99 -Wall -Wextra -Werror -Wno-unused-function -O2 -DBACKUP_TEST_POOL -DBACKUP_TEST_APPBUF \
     -o $OUT/backup_appbuf_test tests/backup_test.c && $OUT/backup_appbuf_test"   # the app's buffer lent (APP_BACKUP_BUF)
+run backup-elsewhere sh -c "$CC -std=c99 -Wall -Wextra -Werror -Wno-unused-function -O2 -DBACKUP_TEST_POOL -DBACKUP_TEST_ELSEWHERE \
+    -o $OUT/backup_elsewhere_test tests/backup_test.c && $OUT/backup_elsewhere_test"   # objects the app keeps elsewhere, out of reach
 run backup-tool "$PY" tests/backup_tool_test.py $OUT/backup.bin
 # fm1.toml lcd_panel: device/lcd.c's init table walked with and without the panel's setup, and the build's flag
 run lcd-panel "$PY" tests/lcd_panel_test.py

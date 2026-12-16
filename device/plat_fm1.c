@@ -238,6 +238,10 @@ static volatile uint8_t in_tick;
 #endif
 int plat_sysex_send(const uint8_t *frame, uint32_t n)
 {
+#if FM1B_BLE_REMOTE
+    if (br_to_link())
+        return br_hook(frame, n);               /* (an answer to the remote over Bluetooth: ble_remote.h) */
+#endif
 #if FM1B_NET_SYSEX
     if (NX_ON())
         return nx_out(frame, n) | nx_flush();
@@ -263,16 +267,21 @@ int plat_usb_alive(void) { return usb.config && !usb.suspended; }   /* (usb.conf
 /* a stream: usb.c's SysEx ring held (sx_busy: ep1_tx sends no note, ann_wire_send waits) from begin to end, a USB-MIDI
  * packet into it each 3 bytes (CIN 4: more follow; 5..7: the last, with F7) */
 static struct {
-    uint8_t on, cut, k, acc[3], net;            /* net: the stream goes to the network peer (net_sysex.c) */
+    uint8_t on, cut, k, acc[3];
+#if FM1B_NET_SYSEX
+    uint8_t net;                                /* the stream goes to the network peer (net_sysex.c) */
+#endif
     uint32_t ms, held;                          /* the last begin or put (fm1_ms); streams let go (plat_sysex_hold) */
 } sxs;
 int plat_sysex_begin(void)
 {
+#if FM1B_NET_SYSEX
     sxs.net = (uint8_t)NX_ON();
     if (sxs.net) {
         sxs.on = 1, sxs.cut = 0, sxs.k = 0, sxs.ms = fm1_ms;
         return 0;
     }
+#endif
     if (!usb.config || sx_busy)
         return -1;
     sx_busy = 1;

@@ -82,6 +82,9 @@ APP_DIR holds the app (app.h, app.c, its sources) and its fm1.toml:
   bt_audio_jobs = true       with bt_audio and cpu2: the app runs the stream's SBC frames as render jobs (plat.h plat_bta_job*,
                              FM1B_BTA_JOBS): 1,280 B more pool for the two kept frames. Off by default: the feed
                              encodes them, and the calls do nothing. Not with cpu2_fallback
+  bt_audio_buffer = 12       with bt_audio: packets (8.7 ms each, 24 at most) held back when the stream starts, then sent
+                             evenly, so a render that falls behind for a moment leaves no gap in the headphones (FM1B_BTA_BUFFER,
+                             bt/br/bt_pace.c). It adds that much latency and no RAM. Off (0) by default
   bt_audio_sim = true        with bt_audio: the host simulator and the browser emulator built with FM1B_BT_AUDIO, on
                              fm1-base's stand-in for plat_bta_* (the script's "bta add NAME"); off by default, so an
                              app keeps its own stand-in there (without FM1B_BT_AUDIO)
@@ -181,6 +184,9 @@ APP_DIR holds the app (app.h, app.c, its sources) and its fm1.toml:
                              plat.h; felucca-bsp usb.c FELUCCA_MSC), no USB MIDI or audio meanwhile
   sd = true                  a microSD card and its files (FM1B_SD: device/sd.c, lib/sd_fs.c, FatFs in lib/fatfs; plat_sd_* in
                              plat.h; felucca-bsp's fm1_sd_hw.h): a card mod, the m-card board on the FM-1 (docs/SD.md)
+  usb_drive = true           with sd: a USB stick or card reader as the card when the app selects it (FM1B_USB_DRIVE:
+                             device/usbdisk.c, device/drive.c, plat_drive_* in plat.h; felucca-bsp's mass-storage host,
+                             FELUCCA_USB_HOST_MSC); brings usb_host
   card_samples = true        with sd: card samples (FM1B_CARDS: lib/cards, docs/CARD-SAMPLES.md): every WAV in a folder
                              on the card by name, a table of which file each number holds, each number's start in the
                              app's flash windows, the rest streamed; long files packed in the background. Its own files
@@ -331,6 +337,10 @@ app.h); the build prints what it has.
                              FM1B_BLE_OWN) instead of JieLi's libraries: nothing of the SDK's linked, no shim
   ble_pairing = true         with ble_stack = "own": pairing and an encrypted link (LE legacy pairing, Just Works),
                              the bond kept in OBJ_BLE; without it a pairing is refused (macOS and iOS connect anyway)
+  ble_remote = true          with ble_stack = "own": the remote over Bluetooth (FM1B_BLE_REMOTE, device/ble_remote.h;
+                             FM1B_BLE_REMOTE=1 in the environment for one build): the computer's SysEx on its Bluetooth
+                             MIDI link taken as USB's (fm1_remote.py, the screen reader, APP_SYSEX's tools), the answers
+                             back over it; for a test while the USB port is a host (usb_drive). ~650 B of RAM
   ble_diag = false           with ble_stack = "own": the link layer's diagnostics left out (bt/ble/ble_diag.h BLE_DIAG 0:
                              its counters and event rings, ~2.4 KB of RAM, and the radio log's "BT ll" line); kept by default
   ble_midi_time = true       with ble_stack = "own": Bluetooth MIDI in by the sender's time (FM1B_BLE_MIDI_TIME): each
@@ -1141,6 +1151,14 @@ def bta_mem_flags():
     return ["-DFM1B_BTA_MEM=1"] if v == "app" and CONF.get("bt_audio") else []
 
 
+def bta_buffer_flags():
+    """fm1.toml bt_audio_buffer = N (with bt_audio): N packets of the stream held back, then sent evenly (bt/br/bt_pace.c)"""
+    v = CONF.get("bt_audio_buffer", 0)
+    if not isinstance(v, int) or isinstance(v, bool) or not 0 <= v <= 24:
+        raise SystemExit(f"build: fm1.toml bt_audio_buffer = {v!r}: 0 to 24 packets (8.7 ms each)")
+    return [f"-DFM1B_BTA_BUFFER={v}"] if v else []
+
+
 def bta_jobs_flags():
     """fm1.toml bt_audio_jobs = true (with bt_audio): the app runs the stream's SBC frames as render jobs (plat.h
     plat_bta_job*, FM1B_BTA_JOBS). It needs cpu2 (the jobs' lock is the two cores'), and not cpu2_fallback: a second core
@@ -1422,6 +1440,7 @@ def build_app():
                 flags.append("-DBLE_CENTRAL=3")
         if CONF.get("bt_audio"):                   # Bluetooth audio out (A2DP source, bt/br)
             flags += ["-DFM1B_BT_AUDIO=1", *bta_mem_flags()]
+            flags += bta_buffer_flags()            # the stream's buffer (bt_pace.c)
             flags += bta_jobs_flags()              # the app's render jobs encode the SBC frames (plat_bta_job*)
             if CONF.get("bt_log"):                 # its step-by-step lines on the radio's log (fm1_remote.py log)
                 flags.append("-DFM1B_BT_LOG=1")
@@ -1429,6 +1448,8 @@ def build_app():
             flags.append("-DFM1B_BLE_MIDI_TIME=1")
         if CONF.get("ble_pairing"):                # pairing and an encrypted link (LE legacy, Just Works; the bond kept)
             flags += ["-DBLE_LL_ENC=1", "-DBLE_SMP_LEGACY=1"]
+        if CONF.get("ble_remote") or os.environ.get("FM1B_BLE_REMOTE") == "1":   # the remote over Bluetooth (test builds)
+            flags.append("-DFM1B_BLE_REMOTE=1")
         if CONF.get("ble_diag") is False:          # the link layer's diagnostics left out (bt/ble/ble_diag.h)
             flags.append("-DBLE_DIAG=0")
         GEN.mkdir(parents=True, exist_ok=True)    # the radio's start-up program (fm1_ble_rf.h includes it)
@@ -1465,7 +1486,7 @@ def build_app():
         flags.append("-DFM1B_DBGSTATS=1")         # the debug stats in flash (device/dbgstats.c)
     if CONF.get("midi_stamp") and "FM1B_MIDI_STAMP" not in os.environ:
         flags.append("-DFM1B_MIDI_STAMP=1")       # MIDI in stamped where it lands (plat_midi_in_t24; unity.c)
-    for flag in ("FM1B_CDC", "FM1B_UAC", "FM1B_UAC_OUT", "FM1B_TRS", "FM1B_MIDI_STAMP", "FM1B_ERASE_SLICED"):
+    for flag in ("FM1B_CDC", "FM1B_UAC", "FM1B_UAC_OUT", "FM1B_TRS", "FM1B_MIDI_STAMP", "FM1B_ERASE_SLICED", "FM1B_BT_STATS"):
         v = os.environ.get(flag)    # unset: fm1.toml's, the app's (app.h) or the platform's default (device/unity.c)
         if v in ("0", "1"):
             flags.append(f"-D{flag}={v}")
@@ -2118,6 +2139,12 @@ def opt_flags():
                                            ("headphones", "FM1B_HEADPHONES"), ("companion", "FM1B_COMPANION"),
                                            ("backlight", "FM1B_BACKLIGHT"), ("card_files", "FM1B_CARD_FILES"))
             if (CONF.get(key, key in OPT_ON) and os.environ.get(flag) != "0") or os.environ.get(flag) == "1"]   # (FM1B_MIRROR=1: a build with it, fm1.toml as it is; FM1B_BACKUP=0: without)
+    if CONF.get("usb_drive"):
+        if not CONF.get("sd"):
+            raise SystemExit("fm1.toml usb_drive needs sd = true")
+        flags.append("-DFM1B_USB_DRIVE=1")
+        if "-DFM1B_USB_HOST=1" not in flags:
+            flags.append("-DFM1B_USB_HOST=1")
     if CONF.get("net_sysex") and CONF.get("wifi"):
         flags.append("-DFM1B_NET_SYSEX=1")        # (the app's SysEx over the Wi-Fi: device/net_sysex.c)
     if CONF.get("usb_host") and int(CONF.get("usb_host_devs", 1)) == 2:
@@ -2131,6 +2158,10 @@ def opt_flags():
         if not 2 <= ahead <= 64:
             raise SystemExit("fm1.toml sd_read_ahead: 2 to 64 blocks (0: none)")
         flags.append(f"-DFM1B_SD_AHEAD={ahead}")
+    if CONF.get("sd") and os.environ.get("FM1B_SD_PROF") == "1":    # (a test: plat_sd_bench, the card's reads timed)
+        flags.append("-DFM1B_SD_PROF=1")
+    if CONF.get("sd") and os.environ.get("FM1B_UD_PROF") == "1":    # (the USB drive's counters alone)
+        flags.append("-DFM1B_UD_PROF=1")
     if CONF.get("sd") and os.environ.get("FM1B_SD_CHECK") == "2":   # (the check on while samples play too)
         flags.append("-DFM1B_SD_CHECK=2")
     elif CONF.get("sd") and os.environ.get("FM1B_SD_CHECK") == "1":   # (a test build: every block a read stream gives

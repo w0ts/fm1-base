@@ -94,6 +94,32 @@ answered), `work` (called while disk mode waits on USB), `read_fails` (a read's 
 `present` (the medium there or not, and which). Disk mode also moves its USB packets from the main loop while it waits on them
 (felucca-bsp `usb_msc_pump`), not only at the 2 kHz poll, which alone allowed ~128 KB/s.
 
+## A USB drive in place of the m-card
+
+With `usb_drive = true` in fm1.toml (it needs `sd = true` and brings `usb_host`), a USB stick or a card reader on the
+USB port can be the card. The app chooses with `plat_drive_select(PLAT_DRIVE_USB)` or `PLAT_DRIVE_MCARD`; everything
+in this page then goes to that drive: `plat_sd_start`, FatFs, `plat_sd_read` / `_write` and the streams.
+`plat_sd_info` and disk mode stay the m-card's.
+
+- The FM-1 gives the port no power: use a powered OTG Y-cable (the drive's power from a charger), or a powered hub.
+- While the USB drive is selected, the port is a host: no USB audio, MIDI or file transfers with a computer.
+- So a web page can't reach the drive through the FM-1 (`card_files`). It writes to the drive plugged into the
+  computer instead: `web/fm1files.js`'s `DriveFiles` has `CardFiles`' calls (`ls`, `stat`, `read`, `write`,
+  `mkdir`, `delete`, `rename`, `sync`) on a folder the user picks (`chooseDrive()`, Chrome and Edge). Then the drive
+  goes on the FM-1.
+- The drive must be FAT (FAT32 for most): exFAT, as cards of 64 GB and up come, only with `-DFM1B_SD_EXFAT=1`.
+- Every buffer the USB controller reads into or sends from is in main SRAM: a caller's buffer elsewhere (cache RAM)
+  goes through felucca-bsp's own packet buffers (`uh_dma_ok`). The controller's DMA into cache RAM was a bus error.
+- A drive found or lost is `USBH_MSG_DRIVE` or `USBH_MSG_LOST` from `plat_usb_host_msg`; then `plat_sd_start`.
+- A reader with no card in it starts as `SD_E_NOCARD`; a drive with 4 KB sectors or over 2 TB as `SD_E_CARD`.
+- Reads wait on the main loop as the m-card's do. A stream's read asks the drive for 16 blocks at a time; its next
+  block's first packet waits no longer than `plat_sd_read_next`'s `wait_us` (`SD_E_BUSY` meanwhile).
+
+The code: `device/usbdisk.c` (SCSI over felucca-bsp's bulk-only transport, `chip/usb_host.c`
+`FELUCCA_USB_HOST_MSC`) and `device/drive.c`. Tests: `tests/usbdisk_test.c` (a model stick beside the m-card's model,
+FatFs on both) and felucca-bsp's `tests/usb_host_test.c` (the transport against the controller's registers). Not yet
+measured on an FM-1: its speed and its cost to the main loop.
+
 ## Streams for an app
 
 For an app that moves many blocks a few at a time from its main loop (samples played from the card, a recording),

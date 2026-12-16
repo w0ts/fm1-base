@@ -140,10 +140,17 @@ static uint32_t flash_held;               /* erases that held the sound for the 
 #define FM1B_BACKLIGHT 0          /* 1: the screen's brightness (fm1.toml backlight = true: plat_backlight); 0: always
                                    * full, plat_backlight does nothing, and none of its code is built */
 #endif
+#if defined FM1B_CPU2 && FM1B_CPU2
+static void cpu2_flash_wait(void);               /* (cpu2.c: the XIP goes off in a window, so no job may be running) */
+#else
+#define cpu2_flash_wait() ((void)0)
+#endif
 #if FM1B_BACKLIGHT
 /* the backlight lit in every flash window (interrupts off: the tick that dims it stops, perhaps with it dark, and a dark
  * spell of over ~0.5 ms latches the FM-1's backlight driver off until a power-off; plat_fm1.c plat_backlight) */
-#define FM1_FLASH_ENTER() fm1_lcd_backlight(1)
+#define FM1_FLASH_ENTER() (cpu2_flash_wait(), fm1_lcd_backlight(1))
+#else
+#define FM1_FLASH_ENTER() cpu2_flash_wait()
 #endif
 #if FM1B_ERASE_SLICED
 static void erase_gap(void);                     /* (between an erase's windows: plat_erase_gap's) */
@@ -267,6 +274,15 @@ static volatile uint32_t fm1_ms;  /* milliseconds since boot (TIMER4-based, TIME
 #define FM1B_USB_HOST 0
 #endif
 #define FELUCCA_USB_HOST FM1B_USB_HOST /* the USB MIDI host (plat_usb_host) */
+#ifdef APP_USB_HOST_NO_RAW
+#define FELUCCA_USB_HOST_RAW 0       /* no raw input (plat_usb_host_rx never has a packet): its ring's 256 B */
+#endif
+#ifdef APP_USB_HOST_NO_MIDI
+#define FELUCCA_USB_HOST_MIDI 0      /* no USB-MIDI devices on the host (a firmware that wants only a USB drive) */
+#endif
+#ifdef APP_USB_HOST_NO_HUB
+#define FELUCCA_USB_HOST_HUB 0       /* no devices behind a hub on the host: its probe and port polling */
+#endif
 #if defined APP_USB_HOST_NAME && FM1B_USB_HOST
 #define FELUCCA_USB_HOST_NAME 1      /* the device's product string (plat_usb_host_name) */
 #endif
@@ -286,6 +302,13 @@ static volatile uint32_t fm1_ms;  /* milliseconds since boot (TIMER4-based, TIME
 #define FELUCCA_NCM FM1B_USB_NET  /* the network adapter: usb.c's CDC-NCM function (wifi_own.c moves its frames) */
 #ifndef FM1B_SD
 #define FM1B_SD 0
+#endif
+#ifndef FM1B_USB_DRIVE
+#define FM1B_USB_DRIVE 0          /* with FM1B_SD and FM1B_USB_HOST: a USB drive as the card (fm1.toml usb_drive;
+                                   * usbdisk.c, drive.c; felucca-bsp's mass-storage host) */
+#endif
+#if FM1B_USB_DRIVE
+#define FELUCCA_USB_HOST_MSC 1
 #endif
 #ifndef FM1B_SD_AHEAD
 #define FM1B_SD_AHEAD 0           /* with FM1B_SD: an app's read read ahead in SPI1's interrupt, this many blocks
@@ -314,6 +337,11 @@ static volatile uint32_t fm1_ms;  /* milliseconds since boot (TIMER4-based, TIME
 #define SXQ 128u                  /* the SysEx send ring, in packets: a whole screen-reader SAY (ANN_MAX + 9 bytes) */
 #ifdef APP_SYSEX_BYTE
 #define FELUCCA_SYSEX_BYTE(b) app_sysex_byte(b)   /* the app's, every SysEx byte from USB (plat.h APP_SYSEX_BYTE) */
+#endif
+#if FM1B_BLE_REMOTE                     /* the remote over Bluetooth (ble_remote.h): every SysEx send asks it first */
+static int br_hook(const uint8_t *p, uint32_t n);
+static int br_pkt(uint32_t pkt, uint32_t now);
+#define FELUCCA_SX_SEND_HOOK br_hook
 #endif
 #include "usb.c"
 #if FM1B_ERASE_SLICED
@@ -365,7 +393,9 @@ static int st_read(uint32_t off, void *dst, uint32_t n)   /* 256-byte IRQ-off wi
     uint8_t *d = dst;
     while (n) {
         uint32_t k = n > 256u ? 256u : n, f = irq_save();
-        int rc = FL_FAR(fl_read_ram)(off, d, k);
+        int rc;
+        cpu2_flash_wait();
+        rc = FL_FAR(fl_read_ram)(off, d, k);
         irq_restore(f);
         if (rc)
             return rc;
@@ -465,6 +495,13 @@ static uint8_t backup_streaming(void) { return 0; }
 static int ann_wire_send(const uint8_t *p, uint32_t n)   /* never waits: no room (nobody reading), a backup
                                                           * streaming: not sent */
 {
+#if FM1B_BLE_REMOTE
+    {
+        int r = br_hook(p, n);           /* (the screen reader's lines over Bluetooth: ble_remote.h) */
+        if (r != -2)
+            return r;
+    }
+#endif
     if (!usb.config || usb.suspended || backup_streaming() || sx_busy || SXQ - (so_w - so_r) < (n + 2u) / 3u)
         return -1;
     return ota_wire_send(p, n);
@@ -475,6 +512,12 @@ static int ann_wire_send(const uint8_t *p, uint32_t n)   /* never waits: no room
                                    * MIDI service) */
 #else
 #include "radio_none.c"           /* the build with no radio: nothing of JieLi's linked */
+#endif
+#if FM1B_BLE_REMOTE
+#if !FM1B_BLE_OWN
+#error "FM1B_BLE_REMOTE (fm1.toml ble_remote) needs the own Bluetooth stack (ble_stack = \"own\")"
+#endif
+#include "ble_remote.h"               /* the remote over Bluetooth: SysEx on the computer's link taken as USB's */
 #endif
 #if FM1B_USB_NET && !FM1B_WIFI_OWN
 #error "FM1B_USB_NET (fm1.toml usb_net) needs the own Wi-Fi stack (wifi_stack = \"own\"): its IP layer and Link"
@@ -538,7 +581,47 @@ static void mirror_mid(uint32_t buttons, uint32_t keys) { (void)buttons, (void)k
 #include "msc.c"                  /* disk mode: the FM-1 as a USB drive (plat_disk_*) */
 #endif
 #if FM1B_SD
+#if FM1B_USB_DRIVE                /* the m-card's calls under their own names: drive.c's plat_sd_* pick a drive */
+#define plat_sd_read mc_sd_read
+#define plat_sd_write mc_sd_write
+#define plat_sd_read_open mc_sd_read_open
+#define plat_sd_read_next mc_sd_read_next
+#define plat_sd_write_open mc_sd_write_open
+#define plat_sd_write_next mc_sd_write_next
+#define plat_sd_close mc_sd_close
+#define plat_sd_sectors mc_sd_sectors
+#define plat_sd_state mc_sd_state
+#define plat_sd_bench mc_sd_bench
+#define sd_card_start mc_card_start
+#define sd_card_stop mc_card_stop
+int mc_sd_read(uint32_t, void *, uint32_t);
+int mc_sd_write(uint32_t, const void *, uint32_t);
+int mc_sd_read_open(uint32_t, uint32_t);
+int mc_sd_read_next(void *, uint32_t);
+int mc_sd_write_open(uint32_t);
+int mc_sd_write_next(const void *);
+int mc_sd_close(void);
+uint32_t mc_sd_sectors(void);
+int mc_sd_state(void);
+int mc_sd_bench(uint32_t, uint32_t, int, uint32_t *);
+#endif
 #include "sd.c"                   /* the card: plat_sd_read / _write (on SPI1 between the LCD's transfers) */
+#if FM1B_USB_DRIVE
+#undef plat_sd_read
+#undef plat_sd_write
+#undef plat_sd_read_open
+#undef plat_sd_read_next
+#undef plat_sd_write_open
+#undef plat_sd_write_next
+#undef plat_sd_close
+#undef plat_sd_sectors
+#undef plat_sd_state
+#undef plat_sd_bench
+#undef sd_card_start
+#undef sd_card_stop
+#include "usbdisk.c"              /* a USB drive: SCSI over felucca-bsp's bulk-only transport */
+#include "drive.c"                /* plat_sd_* to the drive selected (plat_drive_select) */
+#endif
 #include "sd_fs.c"                /* its files: FatFs, plat_sd_start */
 #endif
 #if FM1B_BACKUP

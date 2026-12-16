@@ -157,7 +157,8 @@ uint32_t plat_midi_out_link(void);     /* a number that changes at each new USB 
  * USB session ended (a device lost, the mode changed): release what its notes hold. Without FM1B_USB_HOST all stay
  * USBH_OFF / 0. */
 enum { USBH_OFF, USBH_LOOKING, USBH_CONNECTED };
-enum { USBH_MSG_NONE, USBH_MSG_ON, USBH_MSG_OFF, USBH_MSG_MIDI, USBH_MSG_NOMIDI, USBH_MSG_LOW, USBH_MSG_LOST };
+enum { USBH_MSG_NONE, USBH_MSG_ON, USBH_MSG_OFF, USBH_MSG_MIDI, USBH_MSG_NOMIDI, USBH_MSG_LOW, USBH_MSG_LOST,
+       USBH_MSG_DRIVE };                               /* (a USB drive found: fm1.toml usb_drive, plat_drive_*) */
 void plat_usb_host(int on);
 int plat_usb_host_state(void);
 int plat_usb_host_msg(void);
@@ -165,7 +166,9 @@ int plat_usb_host_msg(void);
  * the three bytes, as on the wire: every cable, SysEx too) come to plat_usb_host_rx instead of the MIDI input, for an
  * app that speaks to the device itself (a Launchpad in Programmer mode); 0 gives them back to the MIDI input. Packets
  * waiting are dropped at each change. TO_USB still sends what the app writes, any cable and SysEx, unchanged.
- * plat_usb_host_rx: 1 and the oldest packet, 0 when none. Without FM1B_USB_HOST: nothing comes */
+ * plat_usb_host_rx: 1 and the oldest packet, 0 when none. Without FM1B_USB_HOST, or with app.h APP_USB_HOST_NO_RAW
+ * (256 B of RAM saved): nothing comes. A firmware that wants only a USB drive (usb_drive) can leave out MIDI devices
+ * (app.h APP_USB_HOST_NO_MIDI, ~1.3 KB of flash) and devices behind a hub (APP_USB_HOST_NO_HUB, ~0.7 KB) */
 void plat_usb_host_raw(int on);
 int plat_usb_host_rx(uint32_t *pkt);
 int plat_usb_lost(void);
@@ -1049,6 +1052,17 @@ typedef struct {
                                                       * (and the last four such answers) */
 } plat_sd_info_t;
 void plat_sd_info(plat_sd_info_t *i);
+/* FatFs's reads of one sector answered from memory the app lends (word-aligned; bytes / 520 sectors, at most 16:
+ * each sector's 8 B of tags in it too), the least
+ * recently used giving way; writes go to the card and to the copy. For a stretch of many small reads (the card's
+ * start: its FAT and folders read again and again through FatFs's one window): the app lends, works, then calls
+ * plat_sd_cache(0, 0) and has its memory back. A card stopped ends it too. Only FatFs's reads and writes go
+ * through it: the app's own sector writes (plat_sd_write, the streams) must not change a sector it holds meanwhile.
+ * plat_sd_cache_stats: the single-sector reads asked for since the start, and how many it answered */
+void plat_sd_cache(void *mem, uint32_t bytes);
+void plat_sd_cache_stats(uint32_t *hits, uint32_t *reads);
+int plat_sd_bench(uint32_t lba, uint32_t k, int hw, uint32_t *o);   /* a test build's (FM1B_SD_PROF): k blocks read,
+                                                                     * each phase's time added to o[10] (sd.c) */
 /* streams, for an app that moves many blocks a few at a time from its main loop (samples played from the card, a
  * recording): one open at a time; any other card call (plat_sd_read, FatFs) ends it first. A read keeps the bus the
  * card's between its calls (the screen waits) until the LCD's next transfer, which ends it: the next
@@ -1080,6 +1094,22 @@ void plat_sd_ahead(uint32_t *c);                       /* c[5]: interrupts, bloc
  * APP_SD_DISK_RA (32) + APP_SD_DISK_WB (32) blocks of the pool: 32 KiB */
 const plat_disk_t *plat_sd_disk(void);
 int plat_sd_disk_poll(void);
+/* a USB drive as the card (fm1.toml usb_drive = true: FM1B_USB_DRIVE; it brings usb_host): a USB stick or a card
+ * reader on the USB port (an OTG cable that powers it: the FM-1 gives the port no power) in place of the m-card. The
+ * plat_sd_* calls above, FatFs and the streams, go to the drive selected; plat_sd_info stays the m-card's. Selecting
+ * the USB drive makes the port a host (as plat_usb_host(1): no computer meanwhile, no USB audio, MIDI or disk mode),
+ * the m-card a device again. Either way the card is let go first (plat_sd_stop): plat_sd_start to use the new one.
+ * The USB drive's reads wait on the main loop as the m-card's do (a block ~0.5 ms); a drive found or lost is
+ * USBH_MSG_DRIVE / USBH_MSG_LOST (plat_usb_host_msg). Host: "usbdrive FILE" / "usbdrive out" in a script, or
+ * FM1B_USB_IMAGE */
+enum { PLAT_DRIVE_MCARD, PLAT_DRIVE_USB };
+void plat_drive_select(int drive);                    /* main loop */
+int plat_drive(void);                                 /* the one selected */
+int plat_drive_usb(void);                             /* 1: a USB drive is connected and taken (the port a host) */
+void plat_drive_stats(uint32_t *v);                   /* a test build's (FM1B_SD_PROF): v[9] the USB drive's commands,
+                                                       * stream blocks, SD_E_BUSY, resets, stalls, drives lost, the
+                                                       * longest a block held the caller and its first packet took
+                                                       * (fm1_ticks, 24 a us), stream errors (device/usbdisk.c) */
 
 /* code loaded at run time (fm1-ripple's currents: plug-ins copied from its disk into the pool and run there): the
  * guard's RAM code window (felucca-bsp fm1_guard.h, normally .ram_text alone) widened from .ram_text up to end, so
@@ -1250,8 +1280,9 @@ int app_stats_quiet(void);
  * void app_backup_restored(void) (everything from the flash again)
  * APP_BACKUP_ELSEWHERE (optional, app.h): objects the app keeps somewhere else (LOOM-8's card build: the projects
  * not open, on the SD card), with these three: int app_backup_get(uint32_t obj, uint32_t *len, uint32_t *crc) (1: the
- * app's, its length (0: absent) and CRC-32; 0: the flash's, as ever; -1: the app's but out of reach now, the backup
- * fails); int app_backup_read(uint32_t obj, uint32_t off, void *dst, uint32_t n) (0 = ok: n bytes of it from off);
+ * app's, its length (0: absent) and CRC-32; 0: the flash's, as ever; -1: the app's but out of reach now: left out of the
+ * backup, and a restore of it leaves the object as it is, so objects that belong together are all left out or none;
+ * -2: it can't be read, the backup fails); int app_backup_read(uint32_t obj, uint32_t off, void *dst, uint32_t n) (0 = ok: n bytes of it from off);
  * int app_backup_put(uint32_t obj, const void *src, uint32_t len) (a restore's pooled object: 1 the app staged it,
  * its flash copies are erased at the commit, and the app makes it current in app_backup_restored; 0 the flash's; < 0
  * failed). A restore refused or failed calls no app_backup_restored: the app drops what it staged (app_ui_init)

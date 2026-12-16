@@ -166,6 +166,11 @@ static void render_block(int32_t *o)                /* ALNK0: one half, measured
                                                      * FM1B_AUDIO_ASIDE 0 (the default): straight into the DMA's half */
 #endif
 
+#if FM1B_BT_AUDIO && FM1B_AUDIO_ASIDE && FM1B_AUDIO_AHEAD
+#include "bt_catch.c"                               /* the halves missed, made up for Bluetooth audio */
+static bt_catch_t bta_catch;
+#endif
+
 void fm1_alnk0_irq(void)                            /* via isr_alnk0 (hal/fm1_isr.S) */
 {
     uint8_t p = fm1_audio_pending();
@@ -174,6 +179,7 @@ void fm1_alnk0_irq(void)                            /* via isr_alnk0 (hal/fm1_is
         uint32_t half = fm1_audio_free_half();
 #if FM1B_AUDIO_ASIDE && FM1B_AUDIO_AHEAD
         uint32_t ok;
+        const uint32_t at = fm1_ticks();
         fm1_audio_ack_half();
         ok = audio_commit(half);                    /* the block rendered last time */
         render_block(aside);                        /* the next: one running past its half leaves the next half
@@ -185,6 +191,20 @@ void fm1_alnk0_irq(void)                            /* via isr_alnk0 (hal/fm1_is
                                                      * gets its time. Lateness never passes a block, so the main loop
                                                      * waits at most while the load stays just under 100 %: 0.6 s at
                                                      * 99 %, the watchdog's ~8 s far off) */
+#if FM1B_BT_AUDIO
+        bt_catch_block(&bta_catch, at, HALF_FRAMES * 544u, bta_streamed);
+#if FM1B_BT_STATS
+        if (bta_catch.on && !bta_catch.learn && (int32_t)(at - bta_catch.t) > (int32_t)(bta_owed * HALF_FRAMES * 544u))
+            bta_owed = (at - bta_catch.t) / (HALF_FRAMES * 544u);
+#endif
+        if (bt_catch_due(&bta_catch, at, fm1_ticks(), HALF_FRAMES * 544u, (fm1_audio_pending() & FM1_AUDIO_HALF) != 0)) {
+            render_block(aside);                    /* (for the stream: our own output is muted, so aside is zeros
+                                                     * either way) */
+            bta_caught++;
+        }
+#else
+        (void)at;
+#endif
         if (!ok) {
 #elif FM1B_AUDIO_ASIDE
         uint32_t ok;
@@ -225,9 +245,9 @@ static void audio_silence(void)                     /* IRQs off (flash erase): t
 /* a 4 KiB sector of the store or the data area (st_erase, plat_data_erase), main loop only. felucca-bsp's
  * fl_erase4k_sliced: windows of about 1 ms, the interrupts and the render on between them; a part that does not
  * suspend is waited out in one window, abuf silenced by it (FL_ERASE_HELD: plat_flash_held). The render's job on the
- * second core is waited for before the render returns, so the main loop never starts a window under one (the XIP is
- * off in each window). Without FM1B_ERASE_SLICED (the default) each erase is one window with the sound silenced first,
- * inline in st_erase and plat_data_erase, as before */
+ * second core is waited for before each window (cpu2.c cpu2_flash_wait: the XIP is off in it). Without
+ * FM1B_ERASE_SLICED (the default) each erase is one window with the sound silenced first, inline in st_erase and
+ * plat_data_erase, as before */
 static int data_erase(uint32_t off)
 {
     uint32_t took;
@@ -279,6 +299,9 @@ void fm1_timer5_irq(void)
     if (sub % FM1B_T5_SCAN_DIV == FM1B_T5_SCAN_DIV - 1u)   /* (a slower input_hz: not on the app's tick) */
 #endif
         fm1_input_tick();
+#if FELUCCA_USB_HOST && FELUCCA_USB_HOST_MSC
+    usb_msc_tick();                                 /* a USB drive's packets, nested in the render too (usb_host.c) */
+#endif
     /* 2 kHz (2.5 at input_hz 5000): all USB SIE traffic lives here. This ISR now nests into the audio render (so the key
      * matrix keeps its rhythm, below); USB shares the MIDI queues with the audio ISR, so a poll that
      * falls inside the render waits for the first tick outside it, as it did before the nesting. */
@@ -355,7 +378,7 @@ void fm1_timer5_irq(void)
 extern void isr_timer5(void);
 
 /* ------------------------------------------------------------- boot --- */
-#define BOOTGUARD_MAGIC 0x42475244u
+#include "bootguard.h"
 struct bootguard_s bootguard __attribute__((section(".noinit")));   /* declared in main.c (ota_commit) */
 
 static void hexs(char *b, uint32_t v)
@@ -1719,8 +1742,29 @@ static void fm1_main(void)
                                           )) {
                 ota_frame_done();
                 took = 1;
+#if FM1B_BLE_REMOTE
+                br.usb_seen = fm1_ms | 1u;           /* (USB's remote spoke: the screen reader's lines back to it) */
+#endif
             }
         }
+#if FM1B_BLE_REMOTE
+        {   /* a frame from the computer's Bluetooth link (ble_remote.h): the same takers as USB's but the updater, its
+             * answers back over the link */
+            const uint8_t *p;
+            uint32_t n;
+            if (br_frame(&p, &n)) {
+                br.route = 1;
+                (void)(ann_frame(p, n, fm1_ms) || log_frame(p, n) || CL_REQUEST(p, n) || DS_REQUEST(p, n) ||
+                       remote_frame(p, n)
+#ifdef APP_SYSEX
+                       || app_sysex(p, n)
+#endif
+                       );
+                br.route = 0;
+                br_done();
+            }
+        }
+#endif
 #if FM1B_NET_SYSEX && defined APP_SYSEX
         if (!waiting) {                             /* a network peer's frame, when no USB one waits: the app's only (the
                                                      * platform's own readouts and the updater stay on USB) */
@@ -1821,19 +1865,8 @@ void fm1_cstart(void)
     src = fm1_boot.rst_src;
     wdt = fm1_boot.wdt_con;
     fm1_wdt_arm(0x0D);
-    if (bootguard.magic != BOOTGUARD_MAGIC) {
-        bootguard.magic = BOOTGUARD_MAGIC;
-        bootguard.failed = 0;
-        bootguard.pending = 0;
-    }
-    if (bootguard.pending)
-        bootguard.failed++;
-    bootguard.pending = 1;
-    if (bootguard.failed >= 4u) {                   /* safe mode failed too: the chip's own update mode */
-        bootguard.failed = 0;
-        bootguard.pending = 0;
+    if (bootguard_start(&bootguard) >= BOOTGUARD_UBOOT)   /* safe mode failed too: the chip's own update mode */
         fm1_enter_uboot();
-    }
     p3 |= (bootguard.failed >= 2u) << 8;            /* two failed boots: safe mode (kept past the .bss clear) */
     fm1_irq_init();
     for (d = _bss_start; d < _bss_end; d++)

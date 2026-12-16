@@ -14,10 +14,72 @@ static uint8_t sd_mounted;
 DSTATUS disk_status(BYTE pdrv) { return pdrv || plat_sd_sectors() == 0 ? STA_NOINIT : 0; }
 DSTATUS disk_initialize(BYTE pdrv) { return disk_status(pdrv); }   /* the card is plat_sd_start's */
 
+/* plat_sd_cache: FatFs's reads of one sector answered from memory the app lends (its FAT, its folders and a file's
+ * small reads come back again and again with one window, FF_FS_TINY: a card's start read 293 sectors 3,008 times,
+ * 2026-12-11; on a USB drive each read is a command, 1.1 ms). The least recently used goes; a write goes to the card
+ * and to its copy here. The tags at the start of the app's memory (no RAM of their own), the sectors after them */
+#define SDC_MAX 16u
+static uint8_t *sdc_mem;                   /* the sectors */
+static uint32_t *sdc_lba, *sdc_use;        /* the tags: a sector's number, its last use (0: none held) */
+static uint32_t sdc_n, sdc_tick;
+#if defined PLAT_HOST || FM1B_SD_PROF
+static uint32_t sdc_hits, sdc_reads;       /* (plat_sd_cache_stats: the host's tests and test builds; 0 elsewhere) */
+#define SDC_COUNT(x) ((x)++)
+#else
+static const uint32_t sdc_hits, sdc_reads;
+#define SDC_COUNT(x) ((void)0)
+#endif
+void plat_sd_cache(void *mem, uint32_t bytes)
+{
+    sdc_n = mem && !((uintptr_t)mem & 3u) ? bytes / (512u + 8u) : 0u;
+    if (sdc_n > SDC_MAX)
+        sdc_n = SDC_MAX;
+    sdc_lba = (uint32_t *)mem;
+    sdc_use = sdc_lba + sdc_n;
+    sdc_mem = sdc_n ? (uint8_t *)(sdc_use + sdc_n) : 0;
+    for (uint32_t i = 0; i < sdc_n; i++)
+        sdc_use[i] = 0;                    /* (none held: 0 is never a use) */
+}
+void plat_sd_cache_stats(uint32_t *hits, uint32_t *reads) { *hits = sdc_hits, *reads = sdc_reads; }
+static int sdc_find(uint32_t lba)
+{
+    for (uint32_t i = 0; i < sdc_n; i++)
+        if (sdc_use[i] && sdc_lba[i] == lba)
+            return (int)i;
+    return -1;
+}
+static void sdc_copy(void *d, const void *s)
+{
+    uint8_t *a = (uint8_t *)d;
+    const uint8_t *b = (const uint8_t *)s;
+    for (uint32_t i = 0; i < 512u; i++)
+        a[i] = b[i];
+}
+
 DRESULT disk_read(BYTE pdrv, BYTE *buf, LBA_t sector, UINT n)
 {
     if (disk_status(pdrv))
         return RES_NOTRDY;
+    if (sdc_n && n == 1u) {
+        int i = sdc_find((uint32_t)sector);
+        SDC_COUNT(sdc_reads);
+        if (i >= 0) {
+            sdc_use[i] = ++sdc_tick;
+            sdc_copy(buf, sdc_mem + (uint32_t)i * 512u);
+            SDC_COUNT(sdc_hits);
+            return RES_OK;
+        }
+        if (plat_sd_read((uint32_t)sector, buf, 1))
+            return RES_ERROR;
+        i = 0;
+        for (uint32_t k = 1; k < sdc_n; k++)   /* the least recently used (a free one first: 0) gives way */
+            if (sdc_use[k] < sdc_use[i])
+                i = (int)k;
+        sdc_lba[i] = (uint32_t)sector;
+        sdc_use[i] = ++sdc_tick;
+        sdc_copy(sdc_mem + (uint32_t)i * 512u, buf);
+        return RES_OK;
+    }
     return plat_sd_read((uint32_t)sector, buf, n) ? RES_ERROR : RES_OK;
 }
 
@@ -25,7 +87,12 @@ DRESULT disk_write(BYTE pdrv, const BYTE *buf, LBA_t sector, UINT n)
 {
     if (disk_status(pdrv))
         return RES_NOTRDY;
-    return plat_sd_write((uint32_t)sector, buf, n) ? RES_ERROR : RES_OK;
+    if (plat_sd_write((uint32_t)sector, buf, n))
+        return RES_ERROR;
+    for (uint32_t k = 0; k < sdc_n; k++)   /* (a copy held here: the card's new bytes) */
+        if (sdc_use[k] && sdc_lba[k] - (uint32_t)sector < n)
+            sdc_copy(sdc_mem + k * 512u, buf + (sdc_lba[k] - (uint32_t)sector) * 512u);
+    return RES_OK;
 }
 
 DRESULT disk_ioctl(BYTE pdrv, BYTE cmd, void *buf)
@@ -66,6 +133,7 @@ int plat_sd_start(void)
 
 void plat_sd_stop(void)
 {
+    plat_sd_cache(0, 0);                   /* (another card next: nothing of this one's kept) */
     if (sd_mounted)
         f_mount(0, "", 0);
     sd_mounted = 0;
@@ -432,7 +500,12 @@ static void sdk_reset(void)                /* a card (started), as the drive's m
 
 const plat_disk_t *plat_sd_disk(void)
 {
-    uint32_t end = plat_sd_sectors();
+    uint32_t end;
+#if FM1B_USB_DRIVE
+    if (plat_drive() == PLAT_DRIVE_USB)
+        return 0;                          /* (the port is the drive's host: no computer to be a drive for) */
+#endif
+    end = plat_sd_sectors();
     if (!end)
         return 0;
     if (sd_mounted)

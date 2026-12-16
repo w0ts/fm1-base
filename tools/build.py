@@ -389,6 +389,12 @@ app.h); the build prints what it has.
                              `ir_pass IN.ll OUT.ll [UNIT]` (UNIT: an o2 unit's path relative to APP_DIR; none for
                              unity.c), then compiles OUT.ll at the unit's level (an app marking its cold code
                              minsize: Melodee's idea). Without changes the round trip makes the same code
+  outline = ["unity", "core/ui.c"]   with ir_pass: those units' code with LLVM's machine outliner: the instruction
+                             runs several functions share become one function they call (smaller, a call and a return
+                             slower there). All of a unit's functions but those the pass marks nooutline (it gets
+                             FM1B_OUTLINE=1 for these units): its sound and interrupt side; RAM code never is
+  ld_flags = ["-O2", "--icf=safe"]   more flags for the linker (LLVM's ld.lld): -O2 stores strings that end alike once;
+                             --icf=safe keeps one of several identical functions (never one whose address is taken)
 The app's own code that runs from RAM (out of the XIP cache's way: an audio path) goes in section .app_ram (plat.h
 PLAT_RAM_CODE): copied at boot with .ram_text, inside the guard's RAM code window (between _ar_start and _ar_end). It
 may call only RAM code, to any depth, and nothing through a pointer (tools/ramcode.py, over the disassembly). XIP code
@@ -1565,9 +1571,15 @@ def build_app():
     if errors:                                    # (the store refuses those sectors at run time: st_erase -8)
         raise SystemExit("build: app.h's store is not where the store may be:\n  " + "\n  ".join(errors))
     if ir:                                        # the pass, then each unit's code from its IR at its own level
+        outline = CONF.get("outline", [])         # (the units whose shared instruction runs become functions: see the top)
+
+        def outlined(unit):
+            return ["-mllvm", "-enable-machine-outliner"] if unit in outline else []
+
         def ir_pass(src, dst, unit=None):
             r = subprocess.run([sys.executable, str(APP / ir), str(src), str(dst), *([unit] if unit else [])],
-                               capture_output=True, text=True)
+                               capture_output=True, text=True,
+                               env={**os.environ, "FM1B_OUTLINE": "1" if (unit or "unity") in outline else "0"})
             sys.stdout.write(r.stdout)
             if r.returncode:
                 sys.stderr.write(r.stderr)
@@ -1576,8 +1588,8 @@ def build_app():
         for f, o in o2_units:
             ir_pass(o.with_suffix(".ll"), o.with_suffix(".pass.ll"), os.path.relpath(f, APP))
         opt = [f for f in flags if not f.startswith(("-I", "-D", "-W"))]
-        cg = [("cc", *opt, "-c", OUT / "unity.pass.ll", "-o", OUT / "unity.o"),
-              *[("cc", *o2_level(opt, f, os_units), "-c", o.with_suffix(".pass.ll"), "-o", o)
+        cg = [("cc", *opt, *outlined("unity"), "-c", OUT / "unity.pass.ll", "-o", OUT / "unity.o"),
+              *[("cc", *o2_level(opt, f, os_units), *outlined(os.path.relpath(f, APP)), "-c", o.with_suffix(".pass.ll"), "-o", o)
                 for f, o in o2_units]]
         if os.environ.get("FM1B_OPT_IR") == "1" or CONF.get("stack_check"):   # each unit's IR as its code is made from it (the optimiser's
             # output, the backend's input: tools/stack_depth.py resolves the indirect calls on it)
@@ -1604,7 +1616,7 @@ def build_app():
     if not WIFI and stacks() != STACKS:          # (other stack sizes: the SRAM's end and the bands moved)
         ld = stack_script(ld)
     LAYOUT = memory_regions(ld.read_text())
-    tc("pi32v2/bin/ld", *lto, "--gc-sections", "-e", "_start", "-T", ld, *objs, *b_objs,
+    tc("pi32v2/bin/ld", *lto, *CONF.get("ld_flags", []), "--gc-sections", "-e", "_start", "-T", ld, *objs, *b_objs,
        *b_libs, "-o", elf)
     for sect in ("text.bin", "data.bin", "ramtext.bin"):
         (OUT / sect).unlink(missing_ok=True)

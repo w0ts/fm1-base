@@ -162,6 +162,10 @@ boot_pack = true
 # build (branch oz), smaller and a little slower in what runs in the radio, timer and USB interrupts; Optimist's own unit
 # (core/opt_core.c, its o2 units) unchanged
 unity_opt = "z"
+# the main loop's cold code (the UI, the stores, the editor, the radios' set-up) with LLVM's outliner, what the sound and
+# the interrupts run left whole (ir_pass.py); the linker's string merging and identical-function folding
+outline = ["unity", "core/opt_core.c"]
+ld_flags = ["-O2", "--icf=safe"]
 # the site (tools/make_site.py: site/landing.md, the manual built from Optimist's docs/guide at the site's build: tools/fm1base.py site)
 tagline = "a modular firmware for the M-VAVE FM-1"
 repo = "https://github.com/w0ts/optimist"

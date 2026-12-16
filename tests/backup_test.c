@@ -595,7 +595,8 @@ int main(int argc, char **argv)
     /* ---- a power cut at every flash write: old or new after the boot, whole */
     {
         static uint8_t start[sizeof nor];
-        int k, n_old = 0, n_new = 0, mixed = 0, total;
+        volatile int k, n_old = 0, n_new = 0, mixed = 0;   /* (kept over the longjmp of a power cut) */
+        int total;
         save(OBJ_PROJ, 140, 4);
         save(OBJ_SONGS, 3000, 5);
         save(OBJ_PAT0 + 1, 2000, 6);
@@ -673,7 +674,8 @@ int main(int argc, char **argv)
         static uint8_t start[sizeof nor];
         static set_t want;
         const uint32_t from = OBJ_PAT0 + 8;
-        int k, total, mixed = 0, done = 0;
+        volatile int k, mixed = 0, done = 0;      /* (kept over the longjmp of a power cut) */
+        int total;
         save(OBJ_PROJ, 140, 4);
         save(OBJ_SONGS, 3000, 5);
         save(OBJ_PAT0 + 1, 2000, 6);

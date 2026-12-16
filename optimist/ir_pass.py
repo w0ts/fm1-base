@@ -64,6 +64,26 @@ def with_extra(size_fns, root, files, fns=()):
     size_fns.SIZE_FILES = [*size_fns.SIZE_FILES, key]
 ROOTS = ("opt_core_render", "opt_core_midi", "opt_core_block", "opt_core_panic",   # (called inside the audio interrupt,
          "opt_core_tick")                                                             # and the timer's: app.c app_tick)
+OUTLINE_ROOTS = ("opt_core_tick_fast", "opt_core_bt_frames", "opt_dev_id")   # (the timer's and the audio interrupt's too)
+# main-loop functions that run on every pass (a profile in the emulator, 2026-12-16: these made nearly all the calls to
+# outlined code, 5 % of the loop): left whole, in either unit
+OUTLINE_HOT = set("""
+    acc_sel arb_poll arb_want arb_x0x_want bt_page bt_pg_sync bt_poll_side btn_held ds_pending fm6_sel fx_page
+    fx_rank fxm_poll fxm_used fxs_line_name fxs_rows fxz_line keys_none kit_lfo_pg lane_key lay_bits master_sel
+    meter_tap mir_bt_up mir_lend_want mk_live mx_add mx_adds mx_items mx_items_sends mx_master_dead mx_on_master
+    mx_on_ret mx_on_usb mx_pad mx_vu_grad mx_vu_paint name_on nb6_span nb_list_of nm_find nm_match
+    op_presets_turn op_rows_fix opt_ed_poll page_owned page_rows page_shown panel_enc pgk_row_key pgk_set_key
+    preset_all_at ret_sel rp_fx_ty rs_desc rs_of rt_add rt_eq3 rt_rows se_on_h shift_alone snd_first
+    snd_row_page song_on_pat_row song_tbl_on sound_page st_holding step_drum_rec step_keys tsel ui_input up_used
+    wf_page wf_page_is wl_clock
+""".split())
+# never outlined in unity.c (fm1.toml outline) beside what an interrupt or RAM code reaches: the main loop and its tick,
+# and what is timed or moves data: USB, the flash driver, the radio's start-up programs, the clocks, the card, the screen
+FM1B_NO_OUTLINE = ["device/main_fm1.c", "device/gfx.c", "device/lcd.c", "device/sd.c", "device/sd_ahead.h", "device/cpu2.c",
+                   "device/boot_lzma.h", "bsp/chip/usb.c", "bsp/chip/usb_host.c", "bsp/chip/fm1_flash.h",
+                   "bsp/chip/fm1_flash_api.h", "bsp/chip/fm1_ble_rf.h", "bsp/chip/fm1_rf_cal.h", "bsp/chip/fm1_clock.h",
+                   "bsp/chip/fm1_sys.h", "bsp/chip/fm1_irq.h", "bsp/chip/fm1_cache_ram.h", "bsp/chip/fm1_guard.h",
+                   "bsp/chip/fm1_cpu1.h", "bsp/chip/libc.c", "bsp/chip/fm1_time.h"]
 RAM_ROOT = ' section ".ram_trial_root"'        # (the mark size_fns.py's root test reads: a section named .ram*)
 
 
@@ -71,6 +91,33 @@ def tree():
     sys.path.insert(0, str(APP))
     import gen_optimist
     return gen_optimist.optimist_tree()
+
+
+def mark_nooutline(size_fns, ir, keep):
+    """nooutline on the functions keep(name, its attributes) picks: the machine outliner leaves them whole (fm1.toml outline)"""
+    n = 0
+
+    def mark(m):
+        nonlocal n
+        if not keep(m.group(2), m.group(3)):
+            return m.group(0)
+        n += 1
+        return m.group(1) + " nooutline" + m.group(3)
+    # (IR_DEF's head ends before the attributes a pass has added: those are taken into it here)
+    ir = re.sub(size_fns.IR_DEF.pattern.replace("( #", "((?: minsize| optsize| noinline)* #", 1), mark, ir, flags=re.M)
+    print(f"ir_pass: {n} functions never outlined")
+    return ir
+
+
+def sound_reach(size_fns, ir, roots):
+    """what the interrupts, the RAM code and roots(name) reach in this unit: the outliner's calls stay out of it"""
+    funcs = {n: (head + RAM_ROOT if roots(n) or re.search(r'section "\.(?:app_ram|c1_text)', head) else head, body)
+             for n, (head, body) in size_fns.ir_functions(ir).items()}
+    return size_fns.audio_reach(funcs, set(), size_fns.ir_globals(ir))
+
+
+def outlining():
+    return os.environ.get("FM1B_OUTLINE") == "1"
 
 
 def size_pass(src, dst):
@@ -99,6 +146,9 @@ def size_pass(src, dst):
         n += 1
         return m.group(1) + " optsize" + m.group(3)
     ir = size_fns.IR_DEF.sub(optsize, ir)
+    if outlining():                            # (only what is at minsize: the UI, the stores, the editor)
+        keep = sound_reach(size_fns, ir, lambda name: name in (*ROOTS, *OUTLINE_ROOTS))
+        ir = mark_nooutline(size_fns, ir, lambda name, attrs: " minsize" not in attrs or name in keep or name in OUTLINE_HOT)
     Path(dst).write_text(ir)
     print(f"ir_pass: {n} functions of the unit's sound side and main loop at optsize (-Os, as Optimist's felucca.c)")
     return 0
@@ -139,7 +189,18 @@ def bt_pass(src, dst):
     size_fns.ir_functions = unity_functions
     if os.environ.get("OPT_IR_FM1B", "1") != "0":
         with_extra(size_fns, FM1B, FM1B_SIZE_FILES, FM1B_SIZE_FNS)
-    return size_fns.main([str(src), str(dst)])
+    rc = size_fns.main([str(src), str(dst)])
+    if rc or not outlining():
+        return rc
+    ir = Path(dst).read_text()
+    # (the app's sound side calls the platform's functions from its own unit: all of plat.h's are roots here)
+    keep = sound_reach(size_fns, ir, lambda name: name.startswith("plat_"))
+    for f in FM1B_NO_OUTLINE:
+        keep |= set(size_fns.definitions((FM1B / f).read_text()))
+    keep -= set(FM1B_SIZE_FNS)
+    keep |= OUTLINE_HOT
+    Path(dst).write_text(mark_nooutline(size_fns, ir, lambda name, attrs: name in keep))
+    return 0
 
 
 def main(argv):

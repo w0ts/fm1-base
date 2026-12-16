@@ -343,6 +343,13 @@ static int br_hook(const uint8_t *p, uint32_t n);
 static int br_pkt(uint32_t pkt, uint32_t now);
 #define FELUCCA_SX_SEND_HOOK br_hook
 #endif
+#ifndef FM1B_USB_TRACE
+#define FM1B_USB_TRACE 0          /* 1: what USB MIDI's IN endpoint was given and when (fm1.toml usb_trace = true:
+                                   * usb_trace.h, usb_trace.c) */
+#endif
+#if FM1B_USB_TRACE
+#include "usb_trace.h"
+#endif
 #include "usb.c"
 #if FM1B_ERASE_SLICED
 static int usb_audio_taken(void)

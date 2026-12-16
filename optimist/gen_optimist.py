@@ -432,6 +432,10 @@ def conf():
             print("usb_host_audio = true")              # the Digitone's cue on the FM-1's output (main_fm1.c render_block)
     # (Optimist's BLE_DIAG and BT_DIAG items were retired 2026-10-29: fm1-base's ble_diag stays fm1.toml's false, its bt_log
     # off; both remain fm1-base's own options)
+    if not flags.get("FELUCCA_DEBUG_STATS", 1):
+        print("debug_stats = false")                   # (DEBUG_STATS off: SYSTEM > General without its line, core/dbgstats.h)
+    if flags.get("FELUCCA_USB_TRACE", 0):
+        print("usb_trace = true")                      # USB MIDI's packets traced (USB_TRACE: device/usb_trace.c)
     if flags.get("FELUCCA_CDC", 0):
         # the serial console (USB_CONSOLE, ui/opt_console.h): as on Optimist, no USB audio beside it (its endpoint, EP3,
         # is the output's feedback; the split functions have no room for it)

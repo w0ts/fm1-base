@@ -141,6 +141,10 @@ APP_DIR holds the app (app.h, app.c, its sources) and its fm1.toml:
   debug_stats = true         and the debug stats (FM1B_DBGSTATS: device/dbgstats.c, a snapshot every 5 minutes while the
                              app has plat_stats_enable on, and one at each crash, in the staging's last sector
                              0xE4000..0xE4EFF; F0 7D 4C 53 F7, fm1_remote.py stats); with the crash history
+  usb_trace = true           the last packets given to the computer's USB MIDI and the moment it stopped taking them
+                             (FM1B_USB_TRACE: device/usb_trace.c, tools/fm1_usbtrace.py), read over USB and, with the own
+                             Wi-Fi stack, on UDP 21929 with a computer on USB too: anyone on the network can read it. Off
+                             by default
   usb_host = true            the USB port as a MIDI host when the app asks (FM1B_USB_HOST: felucca-bsp's
                              FELUCCA_USB_HOST, docs/USB_HOST.md; plat_usb_host in plat.h): a USB-MIDI controller or
                              synth, directly or behind one powered hub (the FM-1 gives no power). Boot is a device
@@ -1484,6 +1488,8 @@ def build_app():
         flags.append("-DFM1B_CRASHLOG=1")         # the crash history in flash (device/crashlog.c, stacks.c)
     if CONF.get("debug_stats"):
         flags.append("-DFM1B_DBGSTATS=1")         # the debug stats in flash (device/dbgstats.c)
+    if CONF.get("usb_trace"):
+        flags.append("-DFM1B_USB_TRACE=1")        # USB MIDI's IN endpoint traced (device/usb_trace.c)
     if CONF.get("midi_stamp") and "FM1B_MIDI_STAMP" not in os.environ:
         flags.append("-DFM1B_MIDI_STAMP=1")       # MIDI in stamped where it lands (plat_midi_in_t24; unity.c)
     for flag in ("FM1B_CDC", "FM1B_UAC", "FM1B_UAC_OUT", "FM1B_TRS", "FM1B_MIDI_STAMP", "FM1B_ERASE_SLICED", "FM1B_BT_STATS"):

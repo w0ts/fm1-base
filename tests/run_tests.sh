@@ -449,6 +449,8 @@ run crashlog sh -c "$CC -std=c99 -Wall -Wextra -Werror -Wno-unused-function -O2 
     $OUT/crashlog_test"
 run host-crashlog sh -c "mkdir -p $OUT/crashlog && $H/template_host tests/crashlog.txt $OUT/crashlog && \
     $PY tests/crashlog_host_test.py $H/template_host $OUT/crashlog"
+# the USB trace's ring (device/usb_trace.h): the last packets, the least gap, the ring kept as the computer stopped reading
+run usb-trace sh -c "$CC -std=c99 -Wall -Wextra -Werror -O2 -o $OUT/usb_trace_test tests/usb_trace_test.c && $OUT/usb_trace_test"
 # the debug stats in flash (device/dbgstats.c): the ring against a simulated NOR (the switch, the 5-minute snapshots,
 # the wrap's erase and write-back, a power cut at every program and inside the erase and the write-back, a staged update
 # refused, the quiet moment and the forced write, the crash's snapshot, the frames, the clear; nothing written outside

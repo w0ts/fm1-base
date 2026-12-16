@@ -995,6 +995,12 @@ static int log_frame(const uint8_t *p, uint32_t n)
  *   3 role delta     an encoder turned (EN_*; delta - 64 detents)
  *   4 lo hi          MASTER's position (0..4096, seven bits a byte; 4097 or more: the pot's own again)
  * Each is added to the panel's own input (plat_fm1.c remote); the answer is F0 7D 4C 43 op F7. */
+#if FM1B_USB_TRACE
+#include "usb_trace.c"                              /* F0 7D 4C 54 ..: the USB trace, over USB and the Wi-Fi */
+#define UT_REQUEST(p, n) ut_frame((p), (n), 1)
+#else
+#define UT_REQUEST(p, n) 0
+#endif
 static int remote_frame(const uint8_t *p, uint32_t n)
 {
     static uint8_t ack[6] = {0xF0, 0x7D, 0x4C, 0x43, 0, 0xF7};
@@ -1712,6 +1718,9 @@ static void fm1_main(void)
 #if FM1B_NET_SYSEX && defined APP_SYSEX
         nx_poll();                                  /* the app's SysEx over the Wi-Fi: its port (net_sysex.c) */
 #endif
+#if FM1B_USB_TRACE
+        ut_poll();                                  /* the USB trace asked for over the Wi-Fi (usb_trace.c) */
+#endif
         fm1b_dbg.stage = 3;
 #ifdef APP_LOOP
         app_loop();                                 /* the app's background (a radio's tasks) */
@@ -1726,7 +1735,7 @@ static void fm1_main(void)
             took = 0;
             waiting = ota_frame_get(&p, &n);
             if (waiting && (ann_frame(p, n, fm1_ms) || log_frame(p, n) || CL_REQUEST(p, n) ||
-                                          DS_REQUEST(p, n) || remote_frame(p, n)
+                                          DS_REQUEST(p, n) || UT_REQUEST(p, n) || remote_frame(p, n)
 #if FM1B_WIFI
                                           || wifi_frame(p, n)
 #endif

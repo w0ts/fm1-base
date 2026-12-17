@@ -12,10 +12,10 @@ expect_console fat 32
 expect_console MB 64
 console sd ls /
 expect_console <dir> Optimist
-console sd ls /OPTIMIST/SAMPLES
+console sd ls /Samples
 expect_console kick.wav 44144
-console sd cat /OPTIMIST/SAMPLES/kick.wav
-expect_console /OPTIMIST/SAMPLES/kick.wav: 52 49 46 46
+console sd cat /Samples/kick.wav
+expect_console /Samples/kick.wav: 52 49 46 46
 console sd cat NOSUCH.TXT
 expect_console no such file
 console sd raw 0

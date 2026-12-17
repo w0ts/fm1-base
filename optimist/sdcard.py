@@ -13,7 +13,8 @@ mode needs on it, for fm1-base's simulated card (host/plat_host.c, FM1B_SD_IMAGE
                  as Optimist's tests/fixtures/sd/make_images.sh makes its test cards), a disk image file, never a real card
   OPTIMIST/      Optimist's SD card zip unzipped at its root (its tools/sd_zip.py: the card's folders, every factory
                  preset as a file, README.TXT)
-  OPTIMIST/SAMPLES/kick.wav, loops/tone.wav   two samples made here (44.1 kHz 16-bit mono: a decaying 55 Hz kick, a
+  Samples/kick.wav, loops/tone.wav   two samples made here (in /Samples at the root, beside the zip's sets, as
+                 Optimist 0.6.2 keeps them) (44.1 kHz 16-bit mono: a decaying 55 Hz kick, a
                  two-second 440 Hz tone), so SAMPLES lists a file and a folder
 Exit 2 (and the reason) where the system has no such formatter: run.sh then says the card's checks were not run.
 Optimist's tree: gen_optimist.py's (the env OPTIMIST)."""
@@ -40,7 +41,7 @@ def wav(path: Path, frames: list) -> None:
 
 
 def samples(root: Path) -> None:
-    smp = root / "OPTIMIST" / "SAMPLES"
+    smp = root / "Samples"
     (smp / "loops").mkdir(parents=True, exist_ok=True)
     wav(smp / "kick.wav", [math.exp(-i / 4000.0) * math.sin(2 * math.pi * 55.0 * i / 44100.0) for i in range(22050)])
     wav(smp / "loops" / "tone.wav", [0.5 * math.sin(2 * math.pi * 440.0 * i / 44100.0) for i in range(88200)])

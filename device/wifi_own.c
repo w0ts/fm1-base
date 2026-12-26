@@ -688,6 +688,7 @@ static struct {
     uint32_t t_seen;                      /* ms a LOCK of our group was last heard (another unit locked on this channel) */
     struct jn_net n;
 } jnk;
+static int jn_is_beside(void) { return JNK_UP && jnk.beside; }
 static uint32_t own_jank_group(void) { return wn_st.ap.grp >= 1u && wn_st.ap.grp <= WN_GROUPS ? wn_st.ap.grp : 1u; }
 static int own_jank(void) { return FM1B_WIFI_JANK && wn_jank_on(&wn_st); }   /* (JANK's switch; WI-FI's may be ON too: then the group is beside the station) */   /* (wifi_jank only: plat.h FM1B_WIFI_JANK) */
 static int jn_away(void) { return FM1B_WIFI_JANK && jnk.off; }

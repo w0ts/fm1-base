@@ -5,8 +5,8 @@
  * (plat_wifi_tune_set), on and off, so SYSTEM > WI-FI's numbers can be compared within a minute:
  *   (a) WT_CAL   at the Wi-Fi side's start (own_radio_up) and when switched: the stored 187's IQ fields into the PHY
  *                (felucca-bsp fm1_ble_rf.h fm1_rf_cal_wifi_iq), or the start's own back; the VM read once.
- *   (b) WT_FILT  each pass: the station filter while associated (WC_HS .. WC_UP, not MODE AP), MODE JANK's while on its air
- *                (other networks dropped as well), else everything in, written only when that changes (and nothing at all
+ *   (b) WT_FILT  each pass: the station filter while associated (WC_HS .. WC_UP, not MODE AP) or on MODE JANK's air, other
+ *                networks dropped as well (but with JANK beside a router), else everything in, written only when that changes (and nothing at all
  *                while the switch stays off).
  *   (c) WT_AGC   each pass while associated: the gain from the AP's signal mean (wt_agc_next), written on a change only;
  *                66 again when the AP goes quiet, the join ends or the switch goes off.
@@ -21,16 +21,16 @@
 #define WT_FAST_W0 FM1_WIFI_RATE_CCK2    /* (f)'s rate: see wifi_tune.h and the report on fm1-next-wififix for the choice */
 #define WT_FAST_KBPS 2000u
 #endif
-#define WT_FILT_JANK (FM1_WIFI_RX_FILTER_STA | 8u)   /* MODE JANK: the station's, and Ralink's DROP_NOT_MYBSS: frames of another BSSID (0x1010, the
-                                          * group's) never reach the DMA: another group on the channel costs no pass. Not yet
-                                          * confirmed on an FM-1 (wifi tune without b: everything in, jn_heard drops them) */
+#define WT_FILT_BSS (FM1_WIFI_RX_FILTER_STA | 8u)   /* the station's, and Ralink's DROP_NOT_MYBSS: frames of another BSSID (0x1010: the
+                                          * joined AP's, MODE JANK's group's) never reach the DMA, so a busy channel's other
+                                          * networks fill no queue. Not with JANK beside a router: its group has another BSSID */
 
 static struct {
     uint8_t up;                          /* the Wi-Fi side is up (own_radio_up) */
     uint8_t cal;                         /* (a) the VM: 0 not read yet, 1 a valid 187 read, 2 none */
     uint8_t cal_in;                      /* .. its fields are in the PHY now */
-    uint8_t filt;                        /* (b) a station filter is in (filt_v) */
-    uint32_t filt_v;                     /* .. the filter written last (0: none yet, everything in) */
+    uint8_t filt;                        /* (b) the filter in: 0 everything, 1 the station's, 2 and no other BSSID's frames */
+    uint32_t filt_v;                     /* .. as written last (0: none yet, everything in) */
     uint8_t gain;                        /* (c) the highest AGC gain in the PHY (once up) */
     uint8_t fbk;                         /* (f) the MAC's fallback table written */
     uint8_t cnt;                         /* the MAC's counters are being read once a second */
@@ -154,11 +154,12 @@ static void wt_cnt_poll(void)            /* oq_poll's: a second's counts while m
 }
 
 /* ---- each pass (wifi_poll) */
+static int jn_is_beside(void);          /* (JANK's group on the air beside the joined station: wifi_own.c) */
 static void wt_filter(uint32_t v)
 {
     fm1_wifi_mac_wr(FM1_WIFI_RX_FILTER, v);
     wt.filt_v = v;
-    wt.filt = v != FM1_WIFI_RX_FILTER_ALL;
+    wt.filt = v == FM1_WIFI_RX_FILTER_ALL ? 0u : v == WT_FILT_BSS ? 2u : 1u;
 }
 static void wt_poll(void)
 {
@@ -171,8 +172,8 @@ static void wt_poll(void)
         wt_rate_reset(&wt.rate, now);
     }
     wt.joined = (uint8_t)assoc;
-    if (m & WT_FILT)                     /* (b); a scan's moment away from JANK's channel: everything in, it wants the beacons */
-        want = WL_JN ? jn_away() ? FM1_WIFI_RX_FILTER_ALL : WT_FILT_JANK : assoc ? FM1_WIFI_RX_FILTER_STA : FM1_WIFI_RX_FILTER_ALL;
+    if ((m & WT_FILT) && (WL_JN ? !jn_away() : assoc))   /* (b); a scan's moment away from JANK's channel: everything in, it wants the beacons */
+        want = jn_is_beside() ? FM1_WIFI_RX_FILTER_STA : WT_FILT_BSS;
     if (want != (wt.filt_v ? wt.filt_v : FM1_WIFI_RX_FILTER_ALL))
         wt_filter(want);
     if (assoc && (m & WT_AGC))           /* (c) */

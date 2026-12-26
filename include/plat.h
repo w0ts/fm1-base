@@ -561,7 +561,7 @@ struct plat_wifi_tune {
     uint8_t on;                        /* the switches on (PLAT_WIFI_TUNE_*) */
     uint8_t cal;                       /* (a) the VM: 0 not read yet (CAL never on with the radio up), 1 a valid 187, 2 none */
     uint8_t cal_in;                    /* .. its fields are in the PHY now */
-    uint8_t filt_sta;                  /* (b) the station filter (0x17F97) is in now */
+    uint8_t filt_sta;                  /* (b) the filter in now: 1 the station's (0x17F97), 2 and no other network's frames */
     uint8_t agc_gain;                  /* (c) the AGC's highest gain now (66: the start's) */
     uint8_t rate_slow;                 /* (f) fallen back: everything at 1 Mb/s for now */
     uint16_t tx_kbps;                  /* unicast data's rate now */

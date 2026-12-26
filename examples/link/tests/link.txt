@@ -72,7 +72,7 @@ expect wifi_q_rssi -45
 wifi tune 15
 wait 2000
 expect wifi_t_on 15
-expect wifi_t_filt 1
+expect wifi_t_filt 2
 expect wifi_t_cal 2
 expect wifi_t_cal_in 0
 expect wifi_t_agc 51

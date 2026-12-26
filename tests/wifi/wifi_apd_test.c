@@ -674,6 +674,19 @@ int main(void)
         wc.ap.ch = 6;
         jn_poll();
         check(jnk.up && jnk.beside && !wl.jn && jnk.n.ch == 6 && plat_wifi_jank_ch() == 6 && plat_wifi_jank_why() == 0, "joined on channel 6: the group is on 6, beside the station");
+        {
+            uint8_t st = wc.st;
+            wc.st = WC_UP;
+            wt_poll();
+            check(wt.filt == 1u, "the group beside: the filter lets another BSSID in");
+            jnk.beside = 0;
+            wt_poll();
+            check(wt.filt == 2u, "the router alone: no other BSSID");
+            jnk.beside = 1;
+            wt_poll();
+            check(wt.filt == 1u, "the group back: its frames come in again");
+            wc.st = st;
+        }
         check(wl.joined && wl.ip.ip == 0xC0A80010u && plat_wifi_state() != WIFI_ON, "the station's service and address are as they were");
         m0 = ntx;
         ms += JN_LOCK_MS;
@@ -729,7 +742,7 @@ int main(void)
             check(jnk.up && wc.st == WC_IDLE && wc.sweeps >= 1u, "... the first search is over within 5 s");
             ip = wl.ip.ip;
             check(ip >> 16 == 0xA9FEu, "... at its own address");
-            check(reg(FM1_WIFI_RX_FILTER) == WT_FILT_JANK && wt.filt, "... and the group's receive filter is back after it (not everything in)");
+            check(reg(FM1_WIFI_RX_FILTER) == WT_FILT_BSS && wt.filt, "... and the group's receive filter is back after it (not everything in)");
             wc.sweeps = 1u, wc.t_retry = ms - WC_RETRY_MS;   /* (AUTO's search is due, not the first one) */
             m0 = wc.sweeps;
             for (i = 0; i < 4000u && wc.sweeps == m0; i++) {
@@ -739,7 +752,7 @@ int main(void)
                 seen |= 1u << fm1_fake_ch;
                 n++;
                 away += fm1_fake_ch != 1u;
-                filt_bad += reg(FM1_WIFI_RX_FILTER) != (jnk.off ? FM1_WIFI_RX_FILTER_ALL : WT_FILT_JANK);
+                filt_bad += reg(FM1_WIFI_RX_FILTER) != (jnk.off ? FM1_WIFI_RX_FILTER_ALL : WT_FILT_BSS);
                 sent_away += was && fm1_fake_ch != 1u && ntx != t0;
                 if (!jnk.up || wl.ip.ip != ip)
                     break;

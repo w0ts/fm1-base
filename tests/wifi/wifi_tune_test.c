@@ -231,7 +231,7 @@ static void t_filter_agc(void)
     check(regs[0x1400 / 4] == 0u && !wt.filt, "(b) scanning: nothing written by the tuning");
     wc.st = WC_HS;
     wt_poll();
-    check(regs[0x1400 / 4] == FM1_WIFI_RX_FILTER_STA && wt.filt, "(b) associated: 0x17F97");
+    check(regs[0x1400 / 4] == 0x17F9Fu && wt.filt == 2u, "(b) associated: 0x17F97 and no other BSSID");
     wc.st = WC_UP;
     n0 = n_mac;
     wt_poll();
@@ -241,7 +241,7 @@ static void t_filter_agc(void)
     check(regs[0x1400 / 4] == FM1_WIFI_RX_FILTER_ALL && !wt.filt, "(b) off while joined: everything in");
     plat_wifi_tune_set(WT_ALL);
     wt_poll();
-    check(regs[0x1400 / 4] == FM1_WIFI_RX_FILTER_STA, "(b) on again");
+    check(regs[0x1400 / 4] == 0x17F9Fu, "(b) on again");
     wl.ap = 1, wl.on = 1;
     wt_poll();
     check(regs[0x1400 / 4] == FM1_WIFI_RX_FILTER_ALL, "(b) MODE AP: everything in");

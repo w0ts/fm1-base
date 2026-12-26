@@ -1192,7 +1192,7 @@ static int wifi_frame(const uint8_t *p, uint32_t n)
             q = wifi_cat(q, CAL[t.cal < 3u ? t.cal : 0], e);
             if (t.cal == 1u)
                 q = wifi_cat(q, t.cal_in ? "in" : "out", e);
-            q = wifi_cat(q, t.filt_sta ? " | filt sta | agc " : " | filt all | agc ", e);
+            q = wifi_cat(q, t.filt_sta > 1u ? " | filt bss | agc " : t.filt_sta ? " | filt sta | agc " : " | filt all | agc ", e);
             q = wifi_num(q, t.agc_gain, e);
             q = wifi_cat(q, " | ", e);
             q = wifi_num(q, t.tx_kbps, e);

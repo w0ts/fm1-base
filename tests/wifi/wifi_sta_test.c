@@ -1039,6 +1039,35 @@ static void t_ip_arp_and_dhcp(void)
     dhcp[249] = 3;  dhcp[250] = 4; write_u32_be(dhcp + 251, 0xC0A80101u); /* Gateway */
     dhcp[255] = 255;                                /* End */
 
+    /* The same Ack later than the 2 s it is waited for (a Freebox, 2026-12-26: 2.0 s): the Discover is out again, the
+     * address asked for is ours all the same. Not another address, nor one never offered */
+    {
+        struct wifi_ip w3 = wip;
+        checks += 4;
+        w3.dhcp_t0 = 0;
+        if (!wifi_ip_poll(&w3, 2000000, tx_buf) || w3.dhcp_state != WIFI_IP_DHCP_DISCOVERING) {
+            fails++;
+            printf("FAIL DHCP: no new Discover 2 s after the Request\n");
+        }
+        w3.dhcp_offered_ip = 0xC0A80197u;
+        wifi_ip_rx_frame(&w3, frame_in, 32 + 20 + 8 + 256, 2010000, tx_buf, &tx_len);
+        if (w3.dhcp_state != WIFI_IP_DHCP_DISCOVERING || w3.ip) {
+            fails++;
+            printf("FAIL DHCP: took an Ack for an address it did not ask for\n");
+        }
+        w3.dhcp_offered_ip = 0xC0A80196u;
+        wifi_ip_rx_frame(&w3, frame_in, 32 + 20 + 8 + 256, 2020000, tx_buf, &tx_len);
+        if (w3.dhcp_state != WIFI_IP_DHCP_BOUND || w3.ip != 0xC0A80196u) {
+            fails++;
+            printf("FAIL DHCP: an Ack just after the 2 s is lost (state=%d)\n", w3.dhcp_state);
+        }
+        wifi_ip_dhcp_start(&w3, tx_buf);
+        if (w3.dhcp_offered_ip) {
+            fails++;
+            printf("FAIL DHCP: a new round keeps the last one's offer\n");
+        }
+    }
+
     res = wifi_ip_rx_frame(&wip, frame_in, 32 + 20 + 8 + 256, 1000000, tx_buf, &tx_len);
     checks++;
     if (res != 1 || wip.dhcp_state != WIFI_IP_DHCP_BOUND || wip.ip != 0xC0A80196u || wip.gw != 0xC0A80101u) {

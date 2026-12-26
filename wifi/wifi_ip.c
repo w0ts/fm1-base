@@ -481,6 +481,7 @@ uint32_t wifi_ip_dhcp_start(struct wifi_ip *wip, uint8_t *tx_buf)
 
     wip->dhcp_state = WIFI_IP_DHCP_DISCOVERING;
     wip->dhcp_retries = 0;
+    wip->dhcp_offered_ip = 0;
     wip->ip = 0;
     return build_dhcp_msg(wip, 1, 0, 0, tx_buf);
 }
@@ -672,7 +673,9 @@ int wifi_ip_rx_frame(struct wifi_ip *wip, const uint8_t *frame, uint32_t len, in
                     return 0;
                 }
 
-                if (wip->dhcp_state == WIFI_IP_DHCP_REQUESTING && msg_type == 5) { /* Ack */
+                /* Ack: of the address asked for, also after the 2 s it was waited for (a router may take as long, and the
+                 * Discover is out again by then) */
+                if (wip->dhcp_state != WIFI_IP_DHCP_BOUND && msg_type == 5 && yiaddr && yiaddr == wip->dhcp_offered_ip) {
                     wip->ip = yiaddr;
                     wip->netmask = netmask ? netmask : 0xFFFFFF00u;
                     wip->gw = gw;

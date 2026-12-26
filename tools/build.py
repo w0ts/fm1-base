@@ -7,10 +7,10 @@
 
   tools/build.py APP_DIR [--release X.Y[.Z][-suffix]] [--no-ble]
   tools/build.py APP_DIR --host        the host simulator instead: APP_DIR/build/host/NAME_host (cc, no toolchain)
-  tools/build.py APP_DIR --web         the browser emulator instead: APP_DIR/build/emu/ (emcc); the page is the
-                                       simulator alone (panel, screen, sound, screen reader), for a site to link or frame;
+  tools/build.py APP_DIR --web         the browser emulator instead: APP_DIR/build/emu/ (zig cc, the Zig
+                                       tools/setup_toolchain.sh pins); the page is the simulator alone (panel, screen, sound, screen reader), for a site to link or frame;
                                        an app may bring its own (APP_DIR/web/emu/index.html, worklet.js)
-  tools/build.py APP_DIR --rfm1        the app as an .rfm1 instead: APP_DIR/build/rfm1/ID-dev+COMMIT.rfm1 (emcc), the
+  tools/build.py APP_DIR --rfm1        the app as an .rfm1 instead: APP_DIR/build/rfm1/ID-dev+COMMIT.rfm1 (zig cc), the
                                        host simulator in WebAssembly for host apps (RemoteFM1 for iOS: RemoteFM1IOS's
                                        docs/RFM1-FORMAT.md); host/rfm1.c, tools/rfm1_pack.py. With --release X.Y:
                                        APP_DIR/build/NAME-X.Y.rfm1, beside the release's package
@@ -47,12 +47,12 @@ APP_DIR holds the app (app.h, app.c, its sources) and its fm1.toml:
                              that nothing calls or loads the chip ROM skips them
   mul64_check_skip = ["mul_f256"]   functions the note on inlined 64-bit multiplies beside loads leaves out
                              (felucca-bsp docs/CPU.md; the compiler runtime's __* are left out anyway)
-  web_cflags = ["-sX=1"]     more emcc flags for the emulator, compiling and linking (fm1-ripple: Lua's setjmp in
-                             WebAssembly itself, -sSUPPORT_LONGJMP=wasm)
+  web_cflags = ["-mX"]       more zig cc flags for the emulator, compiling and linking (wasm32-wasi: Lua's setjmp,
+                             for one, is wasm exception handling, -mllvm -wasm-enable-sjlj)
   web = ["build/web/*.c"]    units for the browser's emulator only (relative to APP_DIR, globs too): what the device
                              loads at run time, linked in (fm1-ripple's currents)
   web_link = ["build/web/*.a"]   archives linked into the browser's emulator as they are (relative to APP_DIR, globs
-                             too): what a firmware builds for it itself (fm1-ripple: its C++ currents, by emcc)
+                             too): what a firmware builds for it itself, for wasm32-wasi (zig cc or zig c++)
   vendored = ["third_party/"]   other people's libraries, compiled for the FM-1 with their machine-specific code off
                              by flags: the register check skips them entirely (it reads the text: x86 asm behind
                              an #if would fail it)
@@ -152,9 +152,6 @@ APP_DIR holds the app (app.h, app.c, its sources) and its fm1.toml:
                              (FM1B_USB_HOST_DEVS: felucca-bsp's FELUCCA_USB_HOST_DEVS; plat_usb_host_dev_* in plat.h)
   usb_host_audio = true      with usb_host: a hosted device's audio in (a Digitone II's 48 kHz pair) played on the
                              FM-1's output in place of its own (FM1B_USB_HOST_AUDIO: felucca-bsp's FELUCCA_USB_HOST_AUDIO)
-  net_sysex = true           with wifi: the app's SysEx over the Wi-Fi too (FM1B_NET_SYSEX: device/net_sysex.c, UDP
-                             21928): a computer on the network talks to the app as over USB-MIDI while no computer
-                             has it on USB (tools/fm1_net.py)
   conf_gen = "x.py args"     a script of the app (cwd APP_DIR) whose output, fm1.toml lines (ble = false), replaces the
                              file's own before the build: a setting the app's configuration chooses
   app_end = 0xCE000          a bigger app slot (FM1B_APP_END; FM1B_APP_END=0x... in the environment for one build): the
@@ -210,6 +207,9 @@ APP_DIR holds the app (app.h, app.c, its sources) and its fm1.toml:
   sd_read_ahead = 16         with sd: an app's read stream (plat_sd_read_open) read ahead in SPI1's interrupt, up to this many
                              blocks (FM1B_SD_AHEAD: device/sd_ahead.h; ~544 B of the pool each), so the card streams on
                              while the render holds the main loop up. 0 (the default): read as plat_sd_read_next asks
+  sd_wake = true             without sd: an SD card on the panel's wires (the m-card) put in SPI mode at the start
+                             (FM1B_SD_WAKE: device/sd_wake.c), so the panel's traffic doesn't leave it unreadable for a
+                             firmware installed after this one. With no card, a few ms
   sd_clock_fine = true       with sd: the start's clock search (and the steps down after errors) through every clock SPI1
                              has between 20 and 5 MHz (20 15 12 10 8.57 7.5 6.67 6 5; FM1B_SD_FINE), not 20 15 10 5: a
                              board whose ceiling falls between them runs nearer it; the start tries more steps on it
@@ -254,7 +254,7 @@ APP_DIR holds the app (app.h, app.c, its sources) and its fm1.toml:
   cpu2_stack = 4096          its jobs' stack, bytes (FM1_CPU1_USTACK_BYTES: default 2816, the lowest 256 a guard the
                              core's stack limit traps in), a multiple of 8, 1024..16384: an app whose jobs go deeper
                              (plat_cpu2_stack reads how deep they went)
-  cache_ram_ways = 2         2, 4 or 7 of the data cache's 8 ways of 4 KiB used as RAM at 0x01F28000 (FM1B_CACHE_RAM:
+  cache_ram_ways = 2         2, 4, 6 or 7 of the data cache's 8 ways of 4 KiB used as RAM at 0x01F28000 (FM1B_CACHE_RAM:
                              felucca-bsp's chip/fm1_cache_ram.h, plat_cache_ram in plat.h): set and tested at the start,
                              before anything uses them; a failed test puts the cache back and gives 0 bytes. The ways
                              kept are the flash's data cache: fewer of them make big flash reads slower (7 as RAM: 57x
@@ -292,6 +292,8 @@ APP_DIR holds the app (app.h, app.c, its sources) and its fm1.toml:
                              none of its code is built (~180 B of flash and a little of every tick)
   card_files = true          the card's files over USB (FM1B_CARD_FILES: device/files.c; needs sd and backup): list,
                              read, write, delete, rename (tools/fm1_files.py, web/fm1files.js); about 2 KB of flash
+  mapps = true               an m-app opened from the firmware, and its answer (FM1B_MAPPS: lib/mapp.h, docs/MAPPS.md;
+                             needs sd): the FM-1 restarts into a RAM app of the m-card (a sampler) and back
   audio_aside = true         each audio half rendered into a buffer of its own and copied into the DMA's half only
                              while that half is still free (FM1B_AUDIO_ASIDE, device/audio_commit.c, Henri David's): a
                              late render leaves the half playing whole instead of tearing it. 2 KiB of RAM; off by default
@@ -375,6 +377,16 @@ app.h); the build prints what it has.
                              wifi/wifi_ap.c, wifi_ap_dhcp.c; FM1B_WIFI_AP, plat_wifi_ap_*): WPA2-PSK, up to 4 clients,
                              DHCP on 192.168.4.0/24, Link (with link) over it; WIFI_MODE_AP / WIFI_MODE_AP_MAN. With no
                              typed password, one made for the FM-1 at random and kept (plat_wifi_ap_default_key)
+  wifi_ap_power_save = 2     with wifi_ap = true: power save for dozing clients (FM1B_WIFI_AP_PSQ): up to that many frames
+                             (1..8, 576 B each, in the access point's memory) held for a phone or laptop that dozes
+                             between beacons, the beacon's TIM, PS-Poll. Off by default (true: 2)
+  wifi_ap_digits = true      with wifi_ap: the password made for the FM-1's own network is 8 digits, easy to type on a
+                             phone or tablet (FM1B_WIFI_AP_DIGITS), instead of 12 letters and digits
+  wifi_remote = true         with wifi_stack = "own": what a computer sends over USB-MIDI, over Wi-Fi too, on one UDP
+                             link (FM1B_WIFI_REMOTE, device/wifi_remote.c, docs/wifi/REMOTE.md; port 5959): the screen
+                             mirror (with mirror = true: mirror_wifi.c, viewers beside USB's), the app's SysEx (an app
+                             with APP_SYSEX: net_sysex.c) and MIDI. A device is taken only once it sends the code the
+                             FM-1's screen shows. Off by default: with the mirror, its ring is ~4.7 KB of RAM
   wifi_jank = true           with wifi_stack = "own": MODE JANK (FM1B_WIFI_JANK, wifi/wifi_jank.h), the FM-1s of a group on
                              one channel with no access point. Its frames are open (no keys): anyone in range can read
                              them and send into the group, so it is off by default
@@ -520,6 +532,7 @@ WIFI = False                        # fm1.toml wifi = true (JieLi's WiFi librari
 WIFI_OWN = False                    # fm1.toml wifi = true, wifi_stack = "own" (wifi/, device/wifi_own.c)
 LINK = False                        # fm1.toml link = true (link/, with WIFI_OWN)
 WIFI_AP = False                     # fm1.toml wifi_ap = true (MODE AP: device/wifi_own_ap.c, with WIFI_OWN)
+WIFI_AP_PSQ = 0                     # fm1.toml wifi_ap_power_save = N: frames held for dozing clients (0: off)
 CPU2 = False                        # fm1.toml cpu2 = true (FM1B_CPU2=0 / 1 in the environment: without / with)
 STEM = None                         # the build's file names: NAME, or NAME-usb (--no-ble)
 BT_SYMS = ("btstack_init", "bt_ble_init", "bt_max_pwr_set", "le_controller_set_mac", "lmp_set_sniff_disable",
@@ -1384,12 +1397,12 @@ def usb_serial_note(conf):
 
 
 def cache_ram_ways():
-    """fm1.toml cache_ram_ways: the data cache's ways used as RAM, 0 (none: off), 2, 4 or 7 (FM1B_CACHE_RAM=N in the
+    """fm1.toml cache_ram_ways: the data cache's ways used as RAM, 0 (none: off), 2, 4, 6 or 7 (FM1B_CACHE_RAM=N in the
     environment over it)"""
     v = os.environ.get("FM1B_CACHE_RAM")
     n = int(v) if v is not None and v.isdigit() else CONF.get("cache_ram_ways", 0)
-    if not isinstance(n, int) or isinstance(n, bool) or n not in (0, 2, 4, 7):
-        raise SystemExit(f"fm1.toml cache_ram_ways {n!r}: 0, 2, 4 or 7 (of the data cache's 8 ways)")
+    if not isinstance(n, int) or isinstance(n, bool) or n not in (0, 2, 4, 6, 7):
+        raise SystemExit(f"fm1.toml cache_ram_ways {n!r}: 0, 2, 4, 6 or 7 (of the data cache's 8 ways)")
     return n
 
 
@@ -1416,6 +1429,37 @@ def write_sizes(img, syms):
     (OUT / "sizes.json").write_text(json.dumps(sizes, indent=1) + "\n")
 
 
+def pack_ble_rf_tables(tables_bytes):
+    """UPKR-pack ble_rf_prog inside generated ble_rf_tables.h (reuses boot_upkr + cv_px at radio start)."""
+    import binascii
+    text = tables_bytes.decode("utf-8")
+    m = re.search(r"static const uint8_t ble_rf_prog\[(\d+)\]\s*=\s*\{([^}]+)\};", text, re.S)
+    if not m:
+        return tables_bytes
+    raw = bytes(int(x, 0) for x in re.findall(r"0x[0-9a-fA-F]+|\d+", m.group(2)))
+    if len(raw) != int(m.group(1)):
+        raise SystemExit(f"build: ble_rf_prog length mismatch ({len(raw)} vs {m.group(1)})")
+    packed = boot_pack.pack_upkr(raw)
+    if len(packed) >= len(raw):
+        return tables_bytes
+    crc = binascii.crc_hqx(raw, 0)
+    rows = [
+        "    " + ", ".join(f"0x{b:02X}" for b in packed[i:i + 24])
+        for i in range(0, len(packed), 24)
+    ]
+    repl = (
+        "#define BLE_RF_PROG_PACKED 1\n"
+        f"#define BLE_RF_PROG_RAW_LEN {len(raw)}u\n"
+        f"#define BLE_RF_PROG_CRC16 0x{crc:04x}u\n"
+        f"static const uint8_t ble_rf_prog_pk[{len(packed)}] = {{\n"
+        + ",\n".join(rows)
+        + "\n};\n"
+        "static uint8_t (*ble_rf_prog_ptr)[BLE_RF_PROG_RAW_LEN];\n"
+        "#define ble_rf_prog (*ble_rf_prog_ptr)"
+    )
+    return (text[:m.start()] + repl + text[m.end():]).encode("utf-8")
+
+
 def wifi_own_flags(host=False):
     """the own Wi-Fi stack's switches and include directories (the host's: its simulated radio, host/wifi_air.c)"""
     if not WIFI_OWN:
@@ -1430,6 +1474,12 @@ def wifi_own_flags(host=False):
         f += ["-DFM1B_LINK=1", *I(SRC / "link")]
     if WIFI_AP:
         f.append("-DFM1B_WIFI_AP=1")
+        if WIFI_AP_PSQ:                             # power save: frames held for dozing clients (device/wifi_own_ap.c)
+            f.append(f"-DFM1B_WIFI_AP_PSQ={WIFI_AP_PSQ}")
+    if CONF.get("wifi_remote"):                     # the Wi-Fi remote: mirror, the app's SysEx, MIDI (device/wifi_remote.c)
+        f.append("-DFM1B_WIFI_REMOTE=1")
+    if CONF.get("wifi_ap_digits"):                  # the password made for the FM-1's own network: 8 digits (wifi/wifi_nets.h)
+        f.append("-DFM1B_WIFI_AP_DIGITS=1")
     if CONF.get("wifi_jank"):                       # MODE JANK: open frames, no keys (plat.h FM1B_WIFI_JANK)
         f.append("-DFM1B_WIFI_JANK=1")
     if CONF.get("usb_net"):                         # the USB network adapter (plat.h plat_usb_net_*)
@@ -1469,6 +1519,8 @@ def build_app():
             flags.append("-DBLE_DIAG=0")
         GEN.mkdir(parents=True, exist_ok=True)    # the radio's start-up program (fm1_ble_rf.h includes it)
         tables = (BSP / "chip" / "ble_rf_tables_v15.h").read_bytes()   # (Apache-2.0: JieLi's rf_init, from V15)
+        if CONF.get("boot_pack") == "upkr" and CONF.get("ble_rf_pack", True):
+            tables = pack_ble_rf_tables(tables)
         if not (GEN / "ble_rf_tables.h").exists() or (GEN / "ble_rf_tables.h").read_bytes() != tables:
             (GEN / "ble_rf_tables.h").write_bytes(tables)
     elif BLE:
@@ -2026,9 +2078,10 @@ def o2_level(flags, f, os_units):
     return [a if a not in ("-O2", "-Os", "-Oz") else "-Os" if f in os_units else "-O2" for a in flags]
 
 
-def o2_objects(cc, base_flags, out):
+def o2_objects(cc, base_flags, out, env=None):
     """the o2 units compiled apart (each with its own flags: o2_cflags, o2_include, its directory) for the host or the
-    browser; their objects"""
+    browser; their objects. cc: the compiler command, a name or a list (zig cc and its target)"""
+    cc = [cc] if isinstance(cc, str) else list(cc)
     extra = [*CONF.get("o2_cflags", []), *[a for h in CONF.get("o2_include", []) for a in ("-include", str(APP / h))],
              *slot_flags()]
     out.mkdir(parents=True, exist_ok=True)
@@ -2036,8 +2089,8 @@ def o2_objects(cc, base_flags, out):
 
     def one(job):
         f, o = job
-        r = subprocess.run([cc, *base_flags, *extra, f"-I{f.parent}", "-c", str(f), "-o", str(o)],
-                           capture_output=True, text=True)
+        r = subprocess.run([*cc, *base_flags, *extra, f"-I{f.parent}", "-c", str(f), "-o", str(o)],
+                           capture_output=True, text=True, env=env)
         return r.stderr if r.returncode else ""
     with ThreadPoolExecutor(8) as ex:
         errs = [e for e in ex.map(one, jobs) if e]
@@ -2047,7 +2100,7 @@ def o2_objects(cc, base_flags, out):
     return [str(o) for _, o in jobs]
 
 
-def web_objects(base_flags, out):
+def web_objects(cc, base_flags, out, env=None):
     """fm1.toml web = [...]: units compiled into the browser's emulator only (a firmware's plug-ins, linked in where
     the device loads them at run time), relative to APP_DIR (globs too); their objects"""
     files = [f for u in CONF.get("web", []) for f in (sorted(APP.glob(u)) if any(ch in u for ch in "*?[") else [APP / u])]
@@ -2056,7 +2109,7 @@ def web_objects(base_flags, out):
 
     def one(job):
         f, o = job
-        r = subprocess.run(["emcc", *base_flags, f"-I{f.parent}", "-c", str(f), "-o", str(o)], capture_output=True, text=True)
+        r = subprocess.run([*cc, *base_flags, f"-I{f.parent}", "-c", str(f), "-o", str(o)], capture_output=True, text=True, env=env)
         return r.stderr if r.returncode else ""
     with ThreadPoolExecutor(8) as ex:
         errs = [e for e in ex.map(one, jobs) if e]
@@ -2159,16 +2212,17 @@ def opt_flags():
     flags = [f"-D{flag}=1" for key, flag in (("mirror", "FM1B_MIRROR"), ("backup", "FM1B_BACKUP"), ("cpu2", "FM1B_CPU2"), ("usb_host", "FM1B_USB_HOST"), ("msc", "FM1B_MSC"), ("sd", "FM1B_SD"),
                                            ("resources", "FM1B_RES"), ("lcd_panel", "FM1B_LCD_PANEL"), ("xdata2", "FM1B_XDATA2"),
                                            ("headphones", "FM1B_HEADPHONES"), ("companion", "FM1B_COMPANION"),
-                                           ("backlight", "FM1B_BACKLIGHT"), ("card_files", "FM1B_CARD_FILES"))
+                                           ("backlight", "FM1B_BACKLIGHT"), ("card_files", "FM1B_CARD_FILES"),
+                                           ("mapps", "FM1B_MAPPS"))
             if (CONF.get(key, key in OPT_ON) and os.environ.get(flag) != "0") or os.environ.get(flag) == "1"]   # (FM1B_MIRROR=1: a build with it, fm1.toml as it is; FM1B_BACKUP=0: without)
+    if "-DFM1B_MAPPS=1" in flags and "-DFM1B_SD=1" not in flags:
+        raise SystemExit("fm1.toml mapps needs sd = true")
     if CONF.get("usb_drive"):
         if not CONF.get("sd"):
             raise SystemExit("fm1.toml usb_drive needs sd = true")
         flags.append("-DFM1B_USB_DRIVE=1")
         if "-DFM1B_USB_HOST=1" not in flags:
             flags.append("-DFM1B_USB_HOST=1")
-    if CONF.get("net_sysex") and CONF.get("wifi"):
-        flags.append("-DFM1B_NET_SYSEX=1")        # (the app's SysEx over the Wi-Fi: device/net_sysex.c)
     if CONF.get("usb_host") and int(CONF.get("usb_host_devs", 1)) == 2:
         flags.append("-DFM1B_USB_HOST_DEVS=2")    # (two hosted devices at once: plat_usb_host_dev_*)
     if CONF.get("usb_host") and CONF.get("usb_host_audio"):
@@ -2188,6 +2242,8 @@ def opt_flags():
         flags.append("-DFM1B_SD_CHECK=2")
     elif CONF.get("sd") and os.environ.get("FM1B_SD_CHECK") == "1":   # (a test build: every block a read stream gives
         flags.append("-DFM1B_SD_CHECK=1")                            # that starts SDCK + its number checked)
+    if CONF.get("sd_wake") and not CONF.get("sd"):   # (sd = true does it itself)
+        flags.append("-DFM1B_SD_WAKE=1")
     if CONF.get("sd") and CONF.get("sd_clock_fine"):
         flags.append("-DFM1B_SD_FINE=1")
     if CONF.get("sd") and CONF.get("sd_sck_hd"):
@@ -2379,30 +2435,59 @@ def emu_parts_out(emu, parts):
     print(f"emu      parts: {' '.join(parts)}")
 
 
+def web_cc():
+    """the browser builds' compiler (--web, --rfm1), and the environment to run it in: zig cc for wasm32-wasi, a
+    reactor (clang with a wasi-libc it builds from the source it ships: one signed archive, no package tree): ZIG,
+    else the Zig tools/setup_toolchain.sh pinned in .toolchain/ (fm1-base's, or the app repository's with fm1-base
+    a submodule), else zig on the PATH; its caches inside the repository, not in the user's home"""
+    pinned = [d / "zig" / "zig" for d in (SRC / ".toolchain", APP.parent.parent / ".toolchain") if (d / "zig" / "zig").exists()]
+    zig = os.environ.get("ZIG") or (str(pinned[0]) if pinned else "zig")
+    cache = pinned[0].parent.parent if pinned else OUT
+    env = {**os.environ, "ZIG_GLOBAL_CACHE_DIR": str(cache / "zig-cache"), "ZIG_LOCAL_CACHE_DIR": str(OUT / "zig-cache")}
+    return [zig, "cc", "-target", "wasm32-wasi", "-mexec-model=reactor"], env
+
+
+def radio_note(what):
+    """what a browser build does with the app's radios (fm1.toml ble, wifi): fm1-base's stand-ins (host/plat_host.c;
+    the own Wi-Fi stack's radio, host/wifi_fake), never a radio stack's own code, JieLi's or the own one; the device
+    build keeps them as they are"""
+    radios = [n for n, on in (("Bluetooth", BLE), ("Wi-Fi", WIFI or WIFI_OWN)) if on]
+    if radios:
+        one = len(radios) == 1
+        print(f"{what}: {' and '.join(radios)} as fm1-base's stand-in{'' if one else 's'} (host/), no radio; the device "
+              f"build has the real {'one' if one else 'ones'}")
+
+
 def build_web():
     """the host simulator in WebAssembly (web/emu/emu_web.c) and its page, in OUT/emu; the screen reader's voice
     (eSpeak NG, GPL: a separate program the page loads) from an fm1-reader checkout next to fm1-base, if there"""
     import shutil
     emu = OUT / "emu"
     emu.mkdir(parents=True, exist_ok=True)
+    cc, env = web_cc()
+    radio_note("emu")
     web_inc = [f"-I{d}" for d in (SRC / "host", SRC / "device", SRC / "include", SRC / "lib", APP, GEN, *(APP / d for d in CONF.get("include", [])))]
     wf = CONF.get("web_cflags", [])
-    o2_objs = o2_objects("emcc", ["-O2", "-ffp-contract=off", "-std=gnu99", "-w", "-DPLAT_HOST", "-DPLAT_WEB", *wf, *opt_flags(), *web_inc],
-                         emu / "o2")
-    o2_objs += web_objects(["-O2", "-ffp-contract=off", "-std=gnu99", "-w", "-DPLAT_HOST", "-DPLAT_WEB", *wf, *opt_flags(), *web_inc],
-                           emu / "web")
+    if CONF.get("sd"):                       # (the card in memory, emu_web.c web_card_new: FatFs formats it; a card's
+        wf = [*wf, "-DFF_USE_MKFS=1"]        # files can be big: wasm-ld lets the memory grow by default)
+    o2_objs = o2_objects(cc, ["-O2", "-ffp-contract=off", "-std=gnu99", "-w", "-DPLAT_HOST", "-DPLAT_WEB", *wf, *opt_flags(), *web_inc],
+                         emu / "o2", env)
+    o2_objs += web_objects(cc, ["-O2", "-ffp-contract=off", "-std=gnu99", "-w", "-DPLAT_HOST", "-DPLAT_WEB", *wf, *opt_flags(), *web_inc],
+                           emu / "web", env)
     parts = emu_parts()
-    cmd = ["emcc", "-O2", "-ffp-contract=off", "-std=gnu99", "-Wall", "-Wno-unused-function", "-Wno-unused-parameter",
+    # a WASI reactor with the exports the worklet calls, a 1 MiB stack, 32 MiB of memory
+    link = ["-g0", "-Wl,--export-dynamic", "-Wl,--strip-all", "-Wl,-z,stack-size=1048576", "-Wl,--initial-memory=33554432"]
+    cmd = [*cc, "-O2", "-ffp-contract=off", "-std=gnu99", "-Wall", "-Wno-unused-function", "-Wno-unused-parameter",
            "-Wno-unused-variable", "-DPLAT_HOST", "-DPLAT_WEB", *opt_flags(), *(f"-DFM1B_EMU_{p.upper()}=1" for p in parts), *["-DFM1B_BLE=1"] * BLE, *["-DFM1B_BLE_CENTRAL=1"] * (BLE and bool(CONF.get("ble_central"))), *["-DFM1B_BT_AUDIO=1"] * bta_sim(), *(bta_mem_flags() if bta_sim() else []), *["-DFM1B_WIFI=1"] * WIFI, *wifi_own_flags(host=True), *(f'-DAPP_VERSION="{VERSION}"',) * bool(VERSION),
            *(f"-I{d}" for d in (SRC / "host", SRC / "device", SRC / "include", SRC / "lib", APP, GEN, *(APP / d for d in CONF.get("include", [])))),
-           *wf, "--no-entry", "-sSTANDALONE_WASM", "-sSTACK_SIZE=1048576", "-sINITIAL_MEMORY=33554432", "-sFILESYSTEM=0",
+           *wf, *link,
            "-o", str(emu / "app.wasm"), str(SRC / "web" / "emu" / "emu_web.c"), *o2_objs,
            *[str(f) for u in CONF.get("web_link", []) for f in (sorted(APP.glob(u)) if any(ch in u for ch in "*?[")
-                                                               else [APP / u])]]
-    r = subprocess.run(cmd, capture_output=True, text=True)
+                                                               else [APP / u])], "-lm"]
+    r = subprocess.run(cmd, capture_output=True, text=True, env=env)
     sys.stderr.write(r.stderr)
     if r.returncode:
-        raise SystemExit("build: the emulator did not compile (emcc: Emscripten)")
+        raise SystemExit("build: the emulator did not compile (zig cc: tools/setup_toolchain.sh, or ZIG)")
     # the page: the app's own (APP_DIR/web/emu/index.html, worklet.js), or fm1-base's
     web = {f: (APP / "web" / "emu" / f if (APP / "web" / "emu" / f).exists() else SRC / "web" / "emu" / f)
            for f in ("index.html", "worklet.js")}
@@ -2454,7 +2539,8 @@ def c_str(s):
 def build_rfm1():
     """the host simulator in WebAssembly with host/rfm1.c's exports, packed as an .rfm1 (tools/rfm1_pack.py): the
     manifest from fm1.toml, app.h and git; the credits and licence texts of the app, fm1-base, felucca-bsp and
-    Emscripten's runtime"""
+    wasi-libc (zig cc's C library, compiled in)"""
+    import shutil
     out = OUT / "rfm1"
     out.mkdir(parents=True, exist_ok=True)
     repo = Path(git("rev-parse", "--show-toplevel") or APP.parent)
@@ -2470,8 +2556,9 @@ def build_rfm1():
     url = re.sub(r"\.git$", "", url)
     source_url = f"{url}@{head}" if head else url
     base_head = git("rev-parse", "HEAD", cwd=SRC)
-    emver = subprocess.run(["emcc", "--version"], capture_output=True, text=True).stdout.splitlines()[0]
-    emver = re.search(r"\) ([0-9][^ ]*)", emver)[1] if re.search(r"\) ([0-9][^ ]*)", emver) else emver
+    cc, env = web_cc()
+    radio_note("rfm1")
+    zig_version = subprocess.run([cc[0], "version"], capture_output=True, text=True, env=env).stdout.strip() or "?"
     authors = CONF.get("authors") or ([CONF["author"]] if CONF.get("author") else None)
     authors = authors or [a for a in [git("log", "--reverse", "--format=%an", cwd=repo).split("\n")[0]] if a]
     mem = int(CONF.get("rfm1_memory_mib", 8))
@@ -2492,42 +2579,40 @@ def build_rfm1():
         f"#define RFM1_ID {c_str(rid)}\n#define RFM1_NAME {c_str(app_name)}\n#define RFM1_VERSION {c_str(version)}\n"
         f"#define RFM1_SOURCE_URL {c_str(source_url)}\n#define RFM1_LICENSE {c_str(licence)}\n"
         f"#define RFM1_CREDITS \\\n{c_str(credits)}\n")
-    # the licence texts: the app's, fm1-base's, felucca-bsp's, Emscripten's (its runtime and musl are compiled in)
+    # the licence texts: the app's, fm1-base's, felucca-bsp's, wasi-libc's (zig cc's C library, compiled in)
     lic = []
     for f in [repo / "LICENSE", repo / "COPYING", *sorted((repo / "LICENSES").glob("*")), repo / "LICENSING.md"]:
         if f.is_file():
             lic.append((f"{app_name}: {f.relative_to(repo)}", f))
     lic += [("fm1-base: LICENSE (MPL-2.0)", SRC / "LICENSE"), ("felucca-bsp: LICENSE", BSP / "LICENSE")]
-    em_root = subprocess.run(["em-config", "EMSCRIPTEN_ROOT"], capture_output=True, text=True).stdout.strip()
-    em_lic = next((d / "LICENSE" for d in (Path(em_root), Path(em_root).parent) if em_root and (d / "LICENSE").exists()), None)
-    if em_lic:
-        lic.append(("Emscripten (its runtime, compiled in): LICENSE", em_lic))
-        musl = Path(em_root) / "system" / "lib" / "libc" / "musl" / "COPYRIGHT"
-        if musl.exists():
-            lic.append(("musl libc (in Emscripten's runtime): COPYRIGHT", musl))
+    wasi_lic = Path(shutil.which(cc[0]) or cc[0]).resolve().parent / "lib" / "libc" / "wasi" / "LICENSE"
+    if wasi_lic.exists():
+        lic.append(("wasi-libc (zig cc's C library, compiled in): LICENSE", wasi_lic))
     else:
-        print("rfm1: Emscripten's LICENSE not found (em-config EMSCRIPTEN_ROOT): the file goes without it")
+        print(f"rfm1: wasi-libc's LICENSE not found ({wasi_lic}): the file goes without it")
     lic = [(n, f) for n, f in lic if f.is_file()]
-    feats = ["-mcpu=mvp", "-msign-ext", "-mnontrapping-fptoint", "-mbulk-memory", "-mmutable-globals"]   # wasm3 0.5.0's
+    feats = ["-mcpu=mvp+sign_ext+nontrapping_fptoint+bulk_memory+mutable_globals"]   # wasm3 0.5.0's
     inc = [f"-I{d}" for d in (SRC / "host", SRC / "device", SRC / "include", SRC / "lib", APP, GEN, *(APP / d for d in CONF.get("include", [])))]
     defs = ["-DPLAT_HOST", "-DPLAT_WEB", "-DPLAT_RFM1", *opt_flags(), *["-DFM1B_BLE=1"] * BLE,
             *["-DFM1B_BLE_CENTRAL=1"] * (BLE and bool(CONF.get("ble_central"))), *["-DFM1B_WIFI=1"] * WIFI,
             *(f'-DAPP_VERSION="{VERSION}"',) * bool(VERSION)]
-    o2_objs = o2_objects("emcc", [*feats, "-O2", "-ffp-contract=off", "-std=gnu99", "-w", *defs, *inc], out / "o2")
+    o2_objs = o2_objects(cc, [*feats, "-O2", "-ffp-contract=off", "-std=gnu99", "-w", *defs, *inc], out / "o2", env)
     wasm = out / "app.wasm"
-    cmd = ["emcc", *feats, "-O2", "-ffp-contract=off", "-std=gnu99", "-Wall", "-Wno-unused-function",
+    # a WASI reactor with rfm1.c's exports (RF_EXPORT), a 1 MiB stack, and the fixed memory (initial = maximum)
+    cmd = [*cc, *feats, "-O2", "-ffp-contract=off", "-std=gnu99", "-Wall", "-Wno-unused-function",
            "-Wno-unused-parameter", "-Wno-unused-variable", *defs, *inc,
-           "--no-entry", "-sSTANDALONE_WASM", "-sFILESYSTEM=0", "-sSTACK_SIZE=1048576",
-           f"-sINITIAL_MEMORY={mem << 20}", "-sALLOW_MEMORY_GROWTH=0",
-           "-o", str(wasm), str(SRC / "host" / "rfm1.c"), *o2_objs]
-    r = subprocess.run(cmd, capture_output=True, text=True)
+           "-g0", "-Wl,--strip-all", "-Wl,-z,stack-size=1048576",
+           f"-Wl,--initial-memory={mem << 20}", f"-Wl,--max-memory={mem << 20}",
+           "-o", str(wasm), str(SRC / "host" / "rfm1.c"), *o2_objs, "-lm"]
+    r = subprocess.run(cmd, capture_output=True, text=True, env=env)
     sys.stderr.write(r.stderr)
     if r.returncode:
-        raise SystemExit("build: the .rfm1 did not compile (emcc: Emscripten; rfm1_memory_mib if the data does not fit)")
+        raise SystemExit("build: the .rfm1 did not compile (zig cc: tools/setup_toolchain.sh, or ZIG; rfm1_memory_mib if "
+                         "the data does not fit)")
     manifest = {"rfm1": 1, "abi": 6, "id": rid, "name": app_name, "version": version, "license": licence,
                 "source_url": source_url, "authors": authors,
                 "glue_url": f"https://github.com/charlesvestal/fm1-base/tree/{base_head}" if base_head else None,
-                "built_by": f"fm1-base {base_head[:7]} tools/build.py --rfm1, emcc {emver}", "memory_mib": mem}
+                "built_by": f"fm1-base {base_head[:7]} tools/build.py --rfm1, zig cc {zig_version}", "memory_mib": mem}
     manifest = {k: v for k, v in manifest.items() if v}
     import json
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1, ensure_ascii=False))
@@ -2544,7 +2629,7 @@ def build_rfm1():
 
 
 def main():
-    global PRODUCT, VERSION, RELEASE, APP, OUT, GEN, LDR, ROOT, CONF, NAME, BLE, OWN, WIFI, WIFI_OWN, LINK, WIFI_AP, CPU2, STEM, OPEN
+    global PRODUCT, VERSION, RELEASE, APP, OUT, GEN, LDR, ROOT, CONF, NAME, BLE, OWN, WIFI, WIFI_OWN, LINK, WIFI_AP, WIFI_AP_PSQ, CPU2, STEM, OPEN
     ap = argparse.ArgumentParser()
     ap.add_argument("app", type=Path, help="the app's directory (with fm1.toml)")
     ap.add_argument("--release", metavar="X.Y[.Z]", help="release build: identity id_prefix + XXYYZZ, version string X.Y[.Z]")
@@ -2583,11 +2668,21 @@ def main():
             raise SystemExit("wifi_stack = \"own\" needs the own Bluetooth stack's radio: not with --no-ble")
         if CONF.get("net"):
             raise SystemExit("fm1.toml net: lwIP's sockets, not with wifi_stack = \"own\" (plat_net_udp_* instead)")
-    for key in ("link", "wifi_ap", "wifi_jank", "usb_net"):
+    for key in ("link", "wifi_ap", "wifi_jank", "usb_net", "wifi_remote", "wifi_ap_digits"):
         if CONF.get(key) and not WIFI_OWN:
             raise SystemExit(f"fm1.toml {key} = true: with wifi = true and wifi_stack = \"own\"")
     LINK = WIFI_OWN and bool(CONF.get("link"))
     WIFI_AP = WIFI_OWN and bool(CONF.get("wifi_ap"))
+    v = CONF.get("wifi_ap_power_save", 0)
+    if v is True:
+        v = 2
+    if v is False:
+        v = 0
+    if not isinstance(v, int) or not 0 <= v <= 8:
+        raise SystemExit("fm1.toml wifi_ap_power_save: a number of frames held, 1..8 (true: 2), or 0 / false: off")
+    if v and not WIFI_AP:
+        raise SystemExit("fm1.toml wifi_ap_power_save: with wifi_ap = true (the FM-1 as the access point)")
+    WIFI_AP_PSQ = v
     if LINK and CONF.get("licence") not in ("GPL-3.0-only", "GPL-3.0-or-later"):
         raise SystemExit("fm1.toml link = true: Ableton Link (link/) is GPL-3.0-only, so the firmware as a whole is: "
                          "say licence = \"GPL-3.0-only\" (or \"GPL-3.0-or-later\") in fm1.toml (LICENSING.md)")

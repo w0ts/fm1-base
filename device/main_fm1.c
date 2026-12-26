@@ -269,9 +269,16 @@ static uint32_t t5_gap_max, t5_late, t5_run_max, t5_gap_pc;   /* (t5_gap_pc: whe
 void fm1_timer5_irq(void)
 {
     static uint32_t sub, t5_prev;
+    uint32_t scan;
     fm1_timer5_ack();
     {
-        uint32_t now = fm1_ticks(), gap = (now - t5_prev) / FM1_TICKS_PER_US;
+        uint32_t now = fm1_ticks(), gap;
+        /* a slower input_hz: the scan not on every tick, nor on the app's */
+        scan = FM1B_T5_SCAN_DIV == 1 || sub % FM1B_T5_SCAN_DIV == FM1B_T5_SCAN_DIV - 1u;
+        if (scan)
+            fm1_input_tick_begin();                 /* (what follows runs in the dim LEDs' pulse, which would be waited
+                                                     * out otherwise) */
+        gap = (now - t5_prev) / FM1_TICKS_PER_US;
         if (t5_prev) {
             if (gap > t5_gap_max) {
                 t5_gap_max = gap;
@@ -301,10 +308,8 @@ void fm1_timer5_irq(void)
     fm1b_dbg.timer_irqs++;
     if (fm1b_dbg.in_audio)
         fm1b_dbg.nested++;
-#if FM1B_T5_SCAN_DIV > 1
-    if (sub % FM1B_T5_SCAN_DIV == FM1B_T5_SCAN_DIV - 1u)   /* (a slower input_hz: not on the app's tick) */
-#endif
-        fm1_input_tick();
+    if (scan)
+        fm1_input_tick_end();
 #if FELUCCA_USB_HOST && FELUCCA_USB_HOST_MSC
     usb_msc_tick();                                 /* a USB drive's packets, nested in the render too (usb_host.c) */
 #endif
@@ -348,6 +353,12 @@ void fm1_timer5_irq(void)
         uart_midi_poll();                           /* the TRS jack: same context, same queue */
 #endif
     }
+#if FELUCCA_OTA
+    else
+        usb_sx_tick();                              /* a streamed read (files.c): EP1 at every tick, not the poll's 2 kHz,
+                                                     * in the render too (meanwhile nothing else but the main loop's
+                                                     * pump, with the interrupts off, touches the SIE) */
+#endif
 #ifdef APP_TICK_FAST
     app_tick_fast();                                /* 10 kHz, nested in the render or not (plat_midi_rt) */
     usb_midi_rt_kick();                             /* what plat_midi_rt left while EP1 was busy (felucca-bsp usb.c) */
@@ -739,6 +750,17 @@ static int log_frame(const uint8_t *p, uint32_t n)
         *q = 0;
         log_line_send(r);
     }
+    {   /* the battery's reading (its slow average: plat_fm1.c plat_battery has the bars' limits); 0: none yet */
+        char r[24], *q = r;
+        const char *t = "battery raw ";
+        uint32_t v = (uint32_t)batt_raw, d = 1000u;
+        while (*t)
+            *q++ = *t++;
+        for (; d; d /= 10u)
+            *q++ = (char)('0' + v / d % 10u);
+        *q = 0;
+        log_line_send(r);
+    }
     {   /* why this boot: the reset's sources (fm1_sys.h fm1_boot: p3 bit0 power-on, 1 VDDIO low, 2 watchdog, 3 VCM,
          * 4 long press, 5 1.2 V, 6 soft; src bit5 soft) and the watchdog's control */
         static const char H[] = "0123456789ABCDEF";
@@ -1036,6 +1058,10 @@ static int remote_frame(const uint8_t *p, uint32_t n)
         return 1;
     }
     ack[4] = p[3];
+#if FM1B_WIFI_REMOTE
+    if (wr_lc)
+        return 1;                                    /* (from the Wi-Fi remote: no answer over USB) */
+#endif
     ota_wire_send(ack, sizeof ack);
     return 1;
 }
@@ -1286,11 +1312,13 @@ static void usb_cmd(uint32_t d)
 #endif
 #if FM1B_MIRROR
     if (d == 8u && ota_dec[2] == MR_REQ) {
-        mirror_cmd(ota_dec[6]);                     /* the screen mirrored: on, off, refresh */
+        if (mr_from_usb(ota_dec[6]))                /* (the viewer's link: USB, or USB beside Wi-Fi's) */
+            mirror_cmd(ota_dec[6]);                 /* the screen mirrored: on, off, refresh */
         return;
     }
     if (d == 12u && ota_dec[2] == MR_REMOTE) {
-        mirror_remote(ota_dec + 6);                 /* the host's hands while it mirrors */
+        if (mr_from_usb(-1))
+            mirror_remote(ota_dec + 6);             /* the host's hands while it mirrors */
         return;
     }
 #endif
@@ -1349,7 +1377,7 @@ static void fm1_fault(const fm1_crash_t *c)
     fm1_reboot();
 }
 
-#ifdef APP_RESTART                                  /* (built for an app that asks for it: another's image as it was) */
+#if defined APP_RESTART || FM1B_MAPPS               /* (built for an app that asks for it: another's image as it was) */
 void plat_restart(void)
 {
     app_panic();
@@ -1443,6 +1471,7 @@ static void safe_main(void)
         hexs(b + 3, fm1_crash.pc);
         sys_box(0, 208, 240, SYS_S, b, C_GRAY, 1);
     }
+    fm1_irq_mask(FM1_IRQ_ALNK0);                    /* (no app: the codec keeps playing zeros, no render) */
     fm1_input_init();
     panel_init();
     usb_start();
@@ -1508,12 +1537,108 @@ static void splash(void)                           /* the app's (APP_SPLASH), or
     lcd_sync();
 }
 
+#if FM1B_MAPPS
+/* An m-app in the firmware's place (lib/mapp.h, docs/MAPPS.md): mapp_call leaves its name here and restarts, and that
+ * start, once, loads the app's BOOT.APP and jumps to it. The contract is m-bootloader's docs/SPEC.md 11.8: a
+ * flat file for MAPP_AT with an 8-byte trailer, entered as a C function with the LSB clock in MHz, the interrupts and
+ * the watchdog off. An app with the m-apps kit's header is entered as m-apps' launcher does it, told its folder
+ * (m-apps' kit/app.rs, AppLaunch), where it finds its call. The card's code and its memory are below MAPP_AT and the stack above MAPP_TOP. An app that can't
+ * be loaded: the firmware starts, and mapp_reply says it was silent. */
+#define MAPP_AT 0x01C30000u
+#define MAPP_TOP 0x01C74000u                        /* (_guard0: the stacks from there up, in use while it loads) */
+#define MAPP_SP 0x01C0A000u                         /* the caller's stack an app returns on: the firmware's .data, done with */
+#define MAPP_LSB 60u
+#define MAPP_GO 0x4D415050u
+static struct { uint32_t magic; char app[MAPP_APP]; } mapp_go __attribute__((section(".noinit")));
+/* what the app is told of its folder: "LNCH", format 1, the folder's first cluster, its name (8.3, padded) */
+static struct { char magic[4]; uint8_t format, rsv[3]; uint32_t folder; char name[8]; } mapp_launch;
+
+void plat_mapp_start(const char *app)
+{
+    uint32_t i;
+    for (i = 0; i < sizeof mapp_go.app; i++)
+        mapp_go.app[i] = 0;
+    for (i = 0; app[i] && i < MAPP_APP - 1u; i++)
+        mapp_go.app[i] = app[i];
+    mapp_go.magic = MAPP_GO;
+    plat_restart();
+}
+
+static int mapp_load(const char *app, uint32_t *entry)   /* 0 = loaded; entry: where to go in */
+{
+    uint8_t *const to = (uint8_t *)MAPP_AT;
+    char path[MAPP_PATH];
+    FIL f;
+    UINT n;
+    uint32_t size, at;
+    if ((uint32_t)(uintptr_t)_bss_end > MAPP_AT || (uint32_t)(uintptr_t)_rt_end > MAPP_SP - 1024u)
+        return -1;                                  /* (this build's own memory in the way) */
+    if (mapp_path(app, "BOOT.APP", path) || plat_sd_start() != 0 || f_open(&f, path, FA_READ) != FR_OK)
+        return -2;
+    size = (uint32_t)f_size(&f);
+    if (size < 16u || size > MAPP_TOP - MAPP_AT)
+        return -3;
+    for (at = 0; at < size; at += n) {
+        fm1_wdt_feed();
+        if (f_read(&f, to + at, size - at > 16384u ? 16384u : (UINT)(size - at), &n) != FR_OK || !n)
+            return -4;
+    }
+    f_close(&f);
+    size -= 8u;                                     /* the trailer: "APP1", a CRC16, the board (0 any, 1 FM-1), format 1 */
+    if (to[size] != 'A' || to[size + 1u] != 'P' || to[size + 2u] != 'P' || to[size + 3u] != '1' || to[size + 6u] > 1u ||
+        to[size + 7u] != 1u || sd_crc16(to, size) != (uint16_t)(to[size + 4u] | to[size + 5u] << 8))
+        return -5;
+    *entry = MAPP_AT;
+    at = *(const uint32_t *)(to + 12);              /* the kit's header, at 4: "MAPP", format 1, the way in with a folder */
+    if (to[4] == 'M' && to[5] == 'A' && to[6] == 'P' && to[7] == 'P' && to[8] == 1u && !(at & 3u) && at >= MAPP_AT &&
+        at < MAPP_AT + size) {
+        DIR d;
+        mapp_path(app, "", path);
+        if (f_opendir(&d, path) != FR_OK)
+            return -6;
+        mapp_launch.folder = d.obj.sclust;
+        f_closedir(&d);
+        for (uint32_t i = 0; i < 8u; i++)
+            mapp_launch.name[i] = *app ? *app++ : ' ';
+        for (uint32_t i = 0; i < 4u; i++)
+            mapp_launch.magic[i] = "LNCH"[i];
+        mapp_launch.format = 1;
+        *entry = at;
+    }
+    return 0;
+}
+
+static void mapp_boot(void)                         /* fm1_main, the screen and the card's bus set up, no interrupt yet */
+{
+    if (mapp_go.magic != MAPP_GO)
+        return;
+    mapp_go.magic = 0;                              /* (once, whatever comes) */
+    if (safe_mode)
+        return;
+    uint32_t entry;
+    mapp_go.app[MAPP_APP - 1u] = 0;
+    fm1_audio_stop();
+    mapp_early = 1;
+    if (mapp_load(mapp_go.app, &entry) == 0) {
+        plat_sd_stop();
+        bootguard.pending = 0;                      /* (not a failed start) */
+        (void)irq_save();
+        fm1_guard_off();
+        fm1_wdt_stop();
+        fm1_ram_app_enter(entry, MAPP_SP, MAPP_LSB, (uint32_t)(uintptr_t)&mapp_launch);   /* (it doesn't come back) */
+    }
+    plat_sd_stop();
+    mapp_early = 0;
+    bootguard.pending = 0;
+    fm1_reboot();                                   /* (the pool was loaded over: a clean start) */
+}
+#endif
+
 static void fm1_main(void)
 {
     int32_t knob = 512 * 16;
     uint32_t batt_t = 0;                            /* (the battery's last reading, fm1_ms) */
     int32_t batt_acc = 0;                           /* (batt_filter's sum) */
-    uint32_t supply_t = 0;                          /* (the supply's: plat_battery_charging) */
     uint32_t last_frame = 0;
     int took;                                       /* a SysEx frame taken this pass (not the updater's) */
     int waiting;                                    /* a SysEx frame was waiting at this pass's look */
@@ -1569,7 +1694,15 @@ static void fm1_main(void)
 #endif
         }
     }
+    audio_init();                                   /* the codec clocked at once, playing zeros (the DMA loops abuf; its
+                                                     * interrupt waits for fm1_irq_enable_all, after app_init): its
+                                                     * first clocks hundreds of ms later, after the screen and the
+                                                     * app's start, could pop even at MASTER 0 (fm1-loom#101; the
+                                                     * idea from JamesOS) */
     lcd_init();
+#if FM1B_MAPPS
+    mapp_boot();                                    /* an m-app in the firmware's place, if it was asked for */
+#endif
     palette_set(APP_PALETTE);
     splash();
     if (fm1b_dbg.magic != DBG_MAGIC) {
@@ -1633,7 +1766,6 @@ static void fm1_main(void)
 #if FM1B_CPU2
     cpu2_booting = 0;
 #endif
-    audio_init();
 #if FM1B_USB_NET
     usb_net_boot();                                 /* the network adapter's MAC, before a computer reads it */
 #endif
@@ -1708,24 +1840,16 @@ static void fm1_main(void)
             if (b > 0)
                 batt_raw = batt_filter(&batt_acc, b);
         }
-#ifdef APP_BATTERY_RAW
-        if (fm1_ms - supply_t >= 500u) {            /* the supply: 5 V and the charger (plat_battery_charging) */
-            uint32_t f = irq_save();
-            plat_supply_read();
-            irq_restore(f);
-            supply_t = fm1_ms;
-        }
-#endif
         fm1b_dbg.stage = 2;                         /* (breadcrumbs: where a watchdog reset found the loop) */
         ble_poll();                                 /* Bluetooth's tasks, once started */
 #if FM1B_WIFI
         wifi_poll();                                /* WiFi's tasks, once on */
 #endif
-#if FM1B_NET_SYSEX && defined APP_SYSEX
-        nx_poll();                                  /* the app's SysEx over the Wi-Fi: its port (net_sysex.c) */
-#endif
 #if FM1B_USB_TRACE
         ut_poll();                                  /* the USB trace asked for over the Wi-Fi (usb_trace.c) */
+#endif
+#if FM1B_WIFI_REMOTE
+        wr_poll();                                  /* the Wi-Fi remote: its port, a pairing code shown (wifi_remote.c) */
 #endif
         fm1b_dbg.stage = 3;
 #ifdef APP_LOOP
@@ -1740,6 +1864,10 @@ static void fm1_main(void)
             uint32_t n;
             took = 0;
             waiting = ota_frame_get(&p, &n);
+#if FM1B_WIFI_REMOTE && defined APP_SYSEX
+            if (waiting)
+                nx.usb_seen = fm1_ms | 1u;           /* (USB spoke, before the takers run: their answers back to it) */
+#endif
             if (waiting && (ann_frame(p, n, fm1_ms) || log_frame(p, n) || CL_REQUEST(p, n) ||
                                           DS_REQUEST(p, n) || UT_REQUEST(p, n) || remote_frame(p, n)
 #if FM1B_WIFI
@@ -1780,13 +1908,16 @@ static void fm1_main(void)
             }
         }
 #endif
-#if FM1B_NET_SYSEX && defined APP_SYSEX
-        if (!waiting) {                             /* a network peer's frame, when no USB one waits: the app's only (the
-                                                     * platform's own readouts and the updater stay on USB) */
+#if FM1B_WIFI_REMOTE && defined APP_SYSEX
+        if (!waiting) {                             /* a Wi-Fi peer's frame, when no USB one waits: the app's only (the
+                                                     * platform's own readouts and the updater stay on USB); its
+                                                     * answers back to the peer (net_sysex.c) */
             const uint8_t *p;
             uint32_t n;
             if (nx_take(&p, &n)) {
+                nx.route = 1;
                 (void)app_sysex(p, n);
+                nx.route = 0;
                 nx_done();
             }
         }
@@ -1800,6 +1931,7 @@ static void fm1_main(void)
         bu_step();                                  /* a backup streaming to the host */
 #endif
 #if FM1B_MIRROR
+        mr_net_poll();                              /* a viewer's request on Wi-Fi (mirror_wifi.c) */
         mirror_step();                              /* the screen mirrored: input reports, redraws, timeouts */
 #endif
 #if FM1B_COMPANION

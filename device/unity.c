@@ -45,15 +45,18 @@
  *   FM1B_USB_NET 0          a USB network adapter (fm1.toml usb_net = true: felucca-bsp's FELUCCA_NCM; needs
  *                           wifi_stack = "own"): Link over the cable, and in MODE JANK the computer on the group's air
  *                           (wifi_own.c un_*, wifi/wifi_usbnet.h; plat_usb_net_*)
+ *   FM1B_SD_WAKE 0          without FM1B_SD: a card on the panel's wires put in SPI mode at the start (fm1.toml sd_wake
+ *                           = true: sd_wake.c)
  *   FM1B_SD 0               a microSD card on the LCD's SPI1 and its FAT files (fm1.toml sd = true: sd.c, lib/sd_fs.c,
  *                           lib/fatfs; felucca-bsp's fm1_sd_hw.h)
  *   FM1B_CARDS 0            card samples from the SD card (fm1.toml card_samples = true: lib/cards, docs/CARD-SAMPLES.md;
  *                           needs FM1B_SD)
  *   FM1B_BACKUP 0           backup and restore of the app's objects over USB (fm1.toml backup = true: backup.c)
+ *   FM1B_MAPPS 0            an m-app opened from the firmware (fm1.toml mapps = true: lib/mapp.h, docs/MAPPS.md)
  *   FM1B_CARD_FILES 0       the card's files over USB (fm1.toml card_files = true: files.c; needs sd and backup)
  *   FM1B_RES 0              the resource region (fm1.toml resources = FILE: res.c; with backup)
  *   FM1B_CPU2 0             the second core (fm1.toml cpu2 = true: cpu2.c, felucca-bsp's fm1_cpu1.h)
- *   FM1B_CACHE_RAM 0        data-cache ways as RAM, 2, 4 or 7 (fm1.toml cache_ram_ways: plat_cache_ram, felucca-bsp's
+ *   FM1B_CACHE_RAM 0        data-cache ways as RAM, 2, 4, 6 or 7 (fm1.toml cache_ram_ways: plat_cache_ram, felucca-bsp's
  *                           fm1_cache_ram.h; set and tested in fm1_cstart, main_fm1.c)
  *   FM1B_COMPANION 0        the companion services over USB (fm1.toml companion = true: companion.c) */
 #include <stdint.h>
@@ -112,7 +115,7 @@
 #include "fm1_adc.h"
 #include "fm1_jack.h"               /* the headphone jack's switch (PB5): plat_headphones */
 #include "fm1_lcd_hw.h"
-#if FM1B_SD
+#if FM1B_SD || FM1B_SD_WAKE
 #include "fm1_sd_hw.h"            /* the SD card on the LCD's SPI1 (felucca-bsp: the board's pins; sd.c) */
 #endif
 #if FM1B_WIFI || FM1B_BLE || defined(FELUCCA_USB_SERIAL_FN)
@@ -160,6 +163,9 @@ static void erase_gap(void);                     /* (between an erase's windows:
 #include "fm1_xip.h"
 #include "fm1_perf.h"
 #include "fm1_clock.h"
+#if FM1B_MAPPS
+#include "fm1_ram_app.h"          /* a RAM app entered (main_fm1.c mapp_boot) */
+#endif
 #ifndef FM1B_CACHE_RAM
 #define FM1B_CACHE_RAM 0
 #endif
@@ -254,6 +260,9 @@ static volatile uint32_t fm1_ms;  /* milliseconds since boot (TIMER4-based, TIME
 #ifndef FM1B_RES
 #define FM1B_RES 0
 #endif
+#ifndef FM1B_MAPPS
+#define FM1B_MAPPS 0
+#endif
 #ifndef FM1B_CARD_FILES
 #define FM1B_CARD_FILES 0
 #endif
@@ -300,6 +309,9 @@ static volatile uint32_t fm1_ms;  /* milliseconds since boot (TIMER4-based, TIME
 #define FM1B_USB_NET 0
 #endif
 #define FELUCCA_NCM FM1B_USB_NET  /* the network adapter: usb.c's CDC-NCM function (wifi_own.c moves its frames) */
+#ifndef FM1B_SD_WAKE
+#define FM1B_SD_WAKE 0
+#endif
 #ifndef FM1B_SD
 #define FM1B_SD 0
 #endif
@@ -334,7 +346,12 @@ static volatile uint32_t fm1_ms;  /* milliseconds since boot (TIMER4-based, TIME
 #define FM1B_HEADPHONES 0         /* 1: the headphone jack read every main-loop pass (fm1.toml headphones = true;
                                    * plat_headphones); 0: not read, plat_headphones -1 */
 #endif
+#if FM1B_CARD_FILES
+#define SXQ 256u                  /* the SysEx send ring, in packets: a streamed read's (files.c) sent from the timer's
+                                   * tick while the main loop waits on the render (1 KB of RAM) */
+#else
 #define SXQ 128u                  /* the SysEx send ring, in packets: a whole screen-reader SAY (ANN_MAX + 9 bytes) */
+#endif
 #ifdef APP_SYSEX_BYTE
 #define FELUCCA_SYSEX_BYTE(b) app_sysex_byte(b)   /* the app's, every SysEx byte from USB (plat.h APP_SYSEX_BYTE) */
 #endif
@@ -514,6 +531,9 @@ static int ann_wire_send(const uint8_t *p, uint32_t n)   /* never waits: no room
     return ota_wire_send(p, n);
 }
 #include "panel.c"
+#if FM1B_BOOT_UPKR && (FM1B_BLE || FM1B_WIFI)
+#include "boot_upkr.h"            /* shared UPKR decoder (also unpacks ble_rf_prog once at radio start) */
+#endif
 #if FM1B_BLE || FM1B_WIFI
 #include "radio.c"                /* the shim's platform, a radio's start; Bluetooth MIDI (FM1B_BLE, ble/: the shim, the
                                    * MIDI service) */
@@ -531,25 +551,59 @@ static int ann_wire_send(const uint8_t *p, uint32_t n)   /* never waits: no room
 #endif
 #if FM1B_WIFI_OWN
 #include "wifi_own.c"             /* WiFi on the own stack (wifi/, felucca-bsp's chip/fm1_wifi.h; link/ with FM1B_LINK) */
+#if FM1B_WIFI_REMOTE
+#include "wifi_remote.c"          /* the Wi-Fi remote: one UDP link for the mirror, the app's SysEx and MIDI, paired peers */
+#endif
 #elif FM1B_WIFI
 #include "wifi.c"                 /* WiFi (ble/wifi/, the SDK's lwIP) */
 #endif
 #if FM1B_MIRROR
 #include "mirror.c"               /* the screen and the panel mirrored over USB (web/mirror/, tools/fm1_mirror.py) */
-static uint32_t mr_free(void) { return MRQ - (mr_w - mr_r); }
+#if FM1B_WIFI_REMOTE                /* fm1.toml wifi_remote = true (with wifi_stack = "own"): off by default */
+#include "mirror_wifi.c"          /* and over the Wi-Fi remote's link (UDP): the viewers, their ring */
+#define MR_NET mr_via_net
+#else
+#define MR_NET 0
+static int mr_from_usb(int op) { (void)op; return 1; }
+static void mr_net_poll(void) {}
+static uint32_t mwn_free(void) { return 0; }
+static void mwn_put(const uint8_t *p, uint32_t n) { (void)p, (void)n; }
+static int mwn_link(void) { return -1; }
+static int mwn_busy(void) { return 1; }
+static void mwn_pump(void) {}
+static int mwn_ctl_send(const uint8_t *p, uint32_t n) { (void)p, (void)n; return -1; }
+#endif
+static uint32_t mr_free(void) { return MR_NET ? mwn_free() : MRQ - (mr_w - mr_r); }
 static void mr_put(const uint8_t *p, uint32_t n)
 {
     uint32_t w = mr_w, i;
+    if (MR_NET) {
+        mwn_put(p, n);
+        return;
+    }
     for (i = 0; i < n; i++)
         mr_q[(w + i) % MRQ] = p[i];
     RING_PUBLISH();                                 /* the bytes before the index: usb.c sends whole frames */
     mr_w = w + n;
 }
-static int mr_link(void) { return usb.config ? (int)(midi_links & 0x7FFFFFFFu) : -1; }
-static void mr_pump(void) { usb_mirror_pump(); }
-static int mr_busy(void) { return !usb.config || usb.suspended || backup_streaming(); }
+static int mr_link(void)
+{
+    if (MR_NET)
+        return mwn_link();
+    return usb.config ? (int)(midi_links & 0x7FFFFFFFu) : -1;
+}
+static void mr_pump(void)
+{
+    if (MR_NET)
+        mwn_pump();
+    else
+        usb_mirror_pump();
+}
+static int mr_busy(void) { return MR_NET ? mwn_busy() : !usb.config || usb.suspended || backup_streaming(); }
 static int mr_ctl_send(const uint8_t *p, uint32_t n)
 {
+    if (MR_NET)
+        return mwn_ctl_send(p, n);
     if (sx_busy || SXQ - (so_w - so_r) < (n + 2u) / 3u)
         return -1;
     return ota_wire_send(p, n);
@@ -586,6 +640,9 @@ static void mirror_mid(uint32_t buttons, uint32_t keys) { (void)buttons, (void)k
 #endif
 #if FM1B_MSC
 #include "msc.c"                  /* disk mode: the FM-1 as a USB drive (plat_disk_*) */
+#endif
+#if FM1B_SD_WAKE
+#include "sd_wake.c"              /* (no card support: an m-card in the FM-1 kept readable for the next firmware) */
 #endif
 #if FM1B_SD
 #if FM1B_USB_DRIVE                /* the m-card's calls under their own names: drive.c's plat_sd_* pick a drive */
@@ -635,6 +692,10 @@ int mc_sd_bench(uint32_t, uint32_t, int, uint32_t *);
 #include "backup.c"               /* backup and restore of the app's objects over USB (tools/fm1_backup.py) */
 #if FM1B_CARD_FILES
 #include "files.c"                /* the card's files over USB (tools/fm1_files.py) */
+static inline int cf_stream_pkt(uint32_t pkt) { return usb_sx_put(pkt); }   /* (a streamed read: felucca-bsp's SysEx queue) */
+static void cf_stream_hold(int on) { usb_sx_hold(on); }
+static void cf_stream_idle(void) { usb_sx_pump(); fm1_wdt_feed(); }
+static void cf_stream_on(int on) { usb_sx_stream(on); }
 #endif
 static uint8_t backup_streaming(void) { return bu.on; }
 static int rs_fetch(uint32_t addr, uint8_t *dst, uint32_t n) { return ota_read(addr, dst, n); }
@@ -683,8 +744,9 @@ static int rs_ask(void)                             /* SEL yes, HOME no, playing
 {
     uint32_t t0 = fm1_ms, was = plat_buttons() & ~mirror_in_buttons() & ~remote.btn;
     rs_screen("RESTORE FROM USB?", "SEL yes   HOME no");
-    sys_box(0, 156, 240, SYS_S, APP_BACKUP_WHAT, C_GRAY, 1);
-    ann_say("Restore from USB? It " APP_BACKUP_WHAT ". SEL: yes. HOME: no.", 0, ANN_NOW | ANN_KEEP);
+    sys_box(0, 156, 240, SYS_S, rs_part ? "keeps what is not in it" : APP_BACKUP_WHAT, C_GRAY, 1);
+    ann_say(rs_part ? "Restore from USB? It keeps what is not in the file. SEL: yes. HOME: no."
+                    : "Restore from USB? It " APP_BACKUP_WHAT ". SEL: yes. HOME: no.", 0, ANN_NOW | ANN_KEEP);
     while (fm1_ms - t0 < 60000u) {
         uint32_t b = plat_buttons() & ~mirror_in_buttons() & ~remote.btn, down = b & ~was;
         fm1_wdt_feed();
@@ -753,6 +815,9 @@ static int cp_obj_read(uint32_t obj, uint32_t off, uint8_t *dst, uint32_t n)   /
 #endif
 #ifdef APP_BTDEV
 #include "btdev.c"                /* Bluetooth MIDI devices for an app's page (lib/btdev.h) */
+#endif
+#if FM1B_MAPPS
+#include "mapp.c"                 /* an m-app opened, and its answer (lib/mapp.h, fm1.toml mapps) */
 #endif
 #if FM1B_CARDS
 #include "cards/cards.c"           /* card samples (lib/cards, fm1.toml card_samples) */

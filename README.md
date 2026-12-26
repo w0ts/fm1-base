@@ -21,12 +21,15 @@ app runs on the computer in the host simulator and in the browser: try the templ
 
 To build for the FM-1 you need JieLi's Linux toolchain and three files of the AC79 SDK. `tools/get_toolchain.sh`
 fetches the latest toolchain into `~/.jieli` (the quick way; set `JIELI_TOOLCHAIN` and `AC79_SDK`). Or pin
-everything: `tools/setup_toolchain.sh` fetches the toolchain, the SDK's three files, Node, osv-scanner and
+everything: `tools/setup_toolchain.sh` fetches the toolchain, the SDK's three files, Zig, Node, osv-scanner and
 fm1-reader into `.toolchain/` in the repository, each checked against the SHA-256 or commit in
 `tools/toolchain.lock` before it is unpacked, and `tools/build.py` finds them there when the variables are unset;
 its `python` step makes `.venv` from `uv.lock` (Pillow pinned, every package by hash: `pyproject.toml`), so
 `.venv/bin/python tools/build.py ...` rasterises the fonts the same on every machine. Any `python3` with Pillow
-still works.
+still works. The browser builds (`--web`, `--rfm1`) need only Zig: its `zig cc` compiles to WebAssembly with a
+wasi-libc it builds from the source it ships, so there is no Emscripten tree and no npm. They have no radio: an app's
+Bluetooth and WiFi there are fm1-base's stand-ins (`host/plat_host.c`), as in the host simulator, never JieLi's
+stack or the own one, and the build says so. The device build keeps the real ones, compiled by JieLi's clang as ever.
 On macOS the toolchain runs in a container (Docker or podman): the image pinned in the lock (distroless's `cc`,
 glibc and libstdc++, and busybox for its keep-alive), one long-lived container a tree, as you, with no network and
 no capabilities. `FM1B_ISOLATE=1` gives each tool a container of its own instead, with the tree read-only and only
@@ -66,8 +69,9 @@ parts it has.
 | The computer's USB audio as the app's input (a synth's external input), not mixed after it | `#define APP_USB_ROUTE` in app.h, with `usb_audio_out` | `plat_usb_audio_route` (on / off), `plat_usb_audio_in` (the frames, during `app_render`; the simulator's `usb_play FILE`) |
 | USB audio's counters (packets, rings run dry or full, the feedback, the streams chosen) for the app's own page | `#define APP_USB_STATS` in app.h | `plat_usb_audio_stats` |
 | The USB audio in the host simulator: a computer's recording and playing as WAV files (one clock) | nothing | the script's `usb_rec FILE`, `usb_recstop`, `usb_play FILE`, `usb_play off`; `expect usb_rec_frames` / `usb_play_frames` |
-| Screen mirroring: the screen and panel live on a computer (web/mirror, a PNG with `tools/fm1_mirror.py`), the panel played from it | `mirror = true` | nothing; `APP_REDRAW` (what a slow link dropped, drawn again) or `APP_MIRROR_ROW` (sent again from the app's framebuffer), `APP_MIRROR_TEST` (a test session from the remote) |
+| Screen mirroring: the screen and panel live on a computer (web/mirror, a PNG with `tools/fm1_mirror.py`), the panel played from it; with the own Wi-Fi stack over Wi-Fi too, several viewers at once, paired by a code on the screen (docs/wifi/REMOTE.md, `tools/fm1_mirror_wifi.py`) | `mirror = true` (Wi-Fi: `wifi_remote = true`, with `wifi = true`, `wifi_stack = "own"`) | nothing; `APP_REDRAW` (what a slow link dropped, drawn again) or `APP_MIRROR_ROW` (sent again from the app's framebuffer), `APP_MIRROR_TEST` (a test session from the remote) |
 | A microSD card and its files (a card mod: the [m-card](https://github.com/jvitkauskas/m-card) board on the FM-1; [docs/SD.md](docs/SD.md)) | `sd = true` | `plat_sd_start`, `plat_sd_state`, `plat_sd_what`, `plat_sd_info`; FatFs's `f_open`, `f_read`, `f_write`, `f_lseek`, `f_opendir` ... (`#include "fatfs/ff.h"`); raw sectors `plat_sd_read`, `plat_sd_write`; with `msc = true`, the card as a USB drive: `plat_sd_disk`, `plat_sd_disk_poll` |
+| An m-app from the card opened by the firmware, such as the sampler, and what it made given back ([docs/MAPPS.md](docs/MAPPS.md)) | `mapps = true` (needs `sd = true`) | `lib/mapp.h`: `mapp_call`, `mapp_reply` |
 | Backup and restore of the app's saved objects over USB, all or nothing (web/backup, `tools/fm1_backup.py`) | `backup = true` | app.h: `APP_BACKUP_OBJS`, `APP_BACKUP_MAGIC`, `APP_BACKUP_VERSION`, `APP_BACKUP_WHAT`; `app_backup_playing`, `_flush`, `_hold`, `_restored` |
 | The companion services over USB: what the firmware is and has, the app's files and parameters, for a generic page or tool (docs/COMPANION.md, `tools/fm1_companion.py`) | `companion = true` | app.h: `APP_COMPANION_EXTRAS` (optional); files: `APP_FILES`, `app_file`, `app_file_read`, `_begin`, `_write`, `_commit`, `_delete`, `_busy` (`plat_file_*`: a file kept in the data area, A / B); parameters: `APP_PARAMS`, `app_param`, `app_param_group`, `app_param_get`, `_set` |
 | The app's own commands over USB, in the update's framing, data pulled from the host | `#define APP_USB_CMD` in app.h | `app_usb_cmd`; `plat_host_read`, `plat_host_patience` |
@@ -313,7 +317,7 @@ manifest (name, version, licence, the source at its commit), your credits and th
 from your release and put it in the app's firmware folder. The format is RemoteFM1IOS's
 [docs/RFM1-FORMAT.md](https://github.com/Quixotic7/RemoteFM1IOS/blob/main/docs/RFM1-FORMAT.md).
 
-    tools/build.py APP_DIR --rfm1                    # APP_DIR/build/rfm1/ID-dev+COMMIT.rfm1 (emcc, as --web)
+    tools/build.py APP_DIR --rfm1                    # APP_DIR/build/rfm1/ID-dev+COMMIT.rfm1 (zig cc, as --web)
     tools/build.py APP_DIR --rfm1 --release X.Y      # APP_DIR/build/NAME-X.Y.rfm1, beside NAME-X.Y.fwsc
 
 The ID is fm1.toml's `name` in lower case. Without `--release` the version is `dev+` and the app repository's commit.

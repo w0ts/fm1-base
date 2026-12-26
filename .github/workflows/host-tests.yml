@@ -1,7 +1,7 @@
 # The host tests on every push and pull request (tests/run_tests.sh), with everything they run pinned: the JieLi
 # toolchain and the package's SDK files by SHA-256 and commit in tools/toolchain.lock (the template is built without
-# Bluetooth: its radio needs the whole SDK), Python and its packages by hash in uv.lock, and Node (the web tests) by
-# SHA-256. After ESTAMPIE's host-tests.yml (Drew Robinson), offered under MPL-2.0.
+# Bluetooth: its radio needs the whole SDK), Python and its packages by hash in uv.lock, Zig (the emulator's build)
+# and Node (the web tests) by SHA-256. After ESTAMPIE's host-tests.yml (Drew Robinson), offered under MPL-2.0.
 name: host tests
 
 on:
@@ -28,20 +28,22 @@ jobs:
           persist-credentials: false
           submodules: recursive                 # felucca-bsp
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d   # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951   # v10.4.2
 
       - name: Python packages (uv.lock, hash-checked)
         run: uv sync --frozen --group extras
 
       # The downloads, each re-checked against tools/toolchain.lock on every run (so a cache can't slip in another
-      # archive).
+      # archive), and Zig's build cache, which holds the wasi-libc it compiles once.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9   # v6.1.0
         with:
-          path: .toolchain/downloads
+          path: |
+            .toolchain/downloads
+            .toolchain/zig-cache
           key: tools-${{ runner.os }}-${{ hashFiles('tools/toolchain.lock') }}
 
-      - name: The pinned toolchain, SDK files, Node
-        run: tools/setup_toolchain.sh --only jieli,ac79-sdk,node
+      - name: The pinned toolchain, SDK files, Zig, Node, fm1-reader
+        run: tools/setup_toolchain.sh --only jieli,ac79-sdk,zig,node,fm1-reader
 
       - name: "The template's package (without the radio: its SDK is not pinned here)"
         run: .venv/bin/python tools/build.py template --no-ble

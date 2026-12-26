@@ -417,7 +417,7 @@ def conf():
         print("wifi = true", 'wifi_stack = "own"', "link = true", sep="\n")
         print("wifi_jank = true")                       # MODE JANK (SYSTEM > WI-FI): fm1-base builds it only with this
         if flags.get("FELUCCA_WIFI_REMOTE", 0):
-            print("net_sysex = true")                   # the editor's SysEx over the Wi-Fi (WIFI_REMOTE: device/net_sysex.c)
+            print("wifi_remote = true")                 # the editor's SysEx over the Wi-Fi (WIFI_REMOTE: device/wifi_remote.c)
         if flags.get("FELUCCA_WIFI_AP", 0):
             print("wifi_ap = true")                     # MODE AP: fm1-base's (device/wifi_own_ap.c, Optimist's wifi_apd.c moved)
         if flags.get("FELUCCA_USB_NET", 0):

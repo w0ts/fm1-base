@@ -128,13 +128,83 @@ static void own_bta_keep(void)                    /* ble_poll: a new key or addr
 #define OWN_BTA_GAP_MS 4000u
 static uint8_t own_bta_tries;
 static uint32_t own_bta_t;
+/* the audio set-up, for "Report a problem": lines of the radio's log, which start unlike the other audio
+ * lines (shim_log folds lines of the same first five letters):
+ *   refused at conf: A 03 29          the step (bt_acl.c's stages), what failed (BA_WHY_*) and its two codes
+ * when it failed; then, and when a stream starts:
+ *   sbc FFFF0235 set 21150235 in 01 x2   the device's SBC capabilities, what we set, its own commands we rejected
+ *   asks 13 95 psm 1B                 what else it asked and we refused (bt_acl.c ba_refused): LMP opcodes, a channel;
+ *                                     again when there is more while it plays */
+static char *own_bta_hex(char *q, const uint8_t *p, uint32_t n)
+{
+    for (; n--; p++) {
+        *q++ = "0123456789ABCDEF"[*p >> 4];
+        *q++ = "0123456789ABCDEF"[*p & 15u];
+    }
+    return q;
+}
+static char *own_bta_str(char *q, const char *t)
+{
+    while (*t)
+        *q++ = *t++;
+    return q;
+}
+static uint8_t own_bta_asked[2];                  /* the refusals already logged for this stream */
+static void own_bta_asks(void)
+{
+    char b[40], *q = own_bta_str(b, "asks");
+    if (ba.no_n == own_bta_asked[0] && ba.no_psm == own_bta_asked[1])
+        return;
+    own_bta_asked[0] = ba.no_n, own_bta_asked[1] = ba.no_psm;
+    for (uint32_t i = 0; i < ba.no_n; i++)
+        q = own_bta_hex(own_bta_str(q, " "), &ba.no_op[i], 1);
+    q = own_bta_hex(own_bta_str(q, " psm "), &ba.no_psm, 1);
+    *q = 0;
+    shim_log(b);
+}
+static void own_bta_set(void)
+{
+    char b[40], *q = own_bta_hex(own_bta_str(b, "sbc "), ba.cap, 4);
+    q = own_bta_hex(own_bta_str(q, " set "), ba.conf, 4);
+    q = own_bta_hex(own_bta_str(q, " in "), &ba.in_sig, 1);
+    put_dec(own_bta_str(q, " x"), ba.in_n);
+    shim_log(b);
+    own_bta_asked[0] = own_bta_asked[1] = 0;
+    own_bta_asks();
+}
+static void own_bta_why(void)
+{
+    static const char AT[][5] = {"link", "sdp", "sdpd", "sig", "disc", "caps", "conf", "open", "mdia", "strt", "play", "-"};
+    char b[40], *q;
+    if (!ba.why)
+        return;
+    q = own_bta_str(b, "refused at ");
+    q = own_bta_str(q, AT[ba.why_at <= BA_FAILED ? ba.why_at : BA_FAILED]);
+    q = own_bta_str(q, ": ");
+    *q++ = (char)ba.why;
+    *q++ = ' ';
+    q = own_bta_hex(q, &ba.why_a, 1);
+    *q++ = ' ';
+    q = own_bta_hex(q, &ba.why_b, 1);
+    *q = 0;
+    shim_log(b);
+    own_bta_set();
+    ba.why = 0;
+}
 static void own_bta_poll(void)
 {
-    static uint8_t was_scanning;
+    static uint8_t was_scanning, was_streaming;
     uint32_t st;
+    own_bta_why();
     if (bta.mode == BTA_OFF)
         return;
     st = bta_state();
+    if (st == BTA_S_STREAMING) {
+        if (!was_streaming)
+            own_bta_set();
+        own_bta_asks();
+    }
+    was_streaming = (uint8_t)(st == BTA_S_STREAMING);
     if (was_scanning && st != BTA_S_SCANNING) {   /* a scan over: the answers heard (FHS) and the devices listed */
         char b[40], *q = b;
         for (const char *t = "audio scan: heard "; *t; )
@@ -246,6 +316,8 @@ void plat_bta_on(int on)
     if (on) {
         if (ble_state == BLE_OFF)
             ble_start();                          /* (the radio's start-up and calibration are BLE's: rf_share.h) */
+        if (ble_state == BLE_FAILED)
+            return;
         own_bta_attach();
         if (bta.mode == BTA_OFF)
             bta_start(BTA_MAN);

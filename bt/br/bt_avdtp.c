@@ -24,13 +24,19 @@ int bv_hdr(const uint8_t *p, uint32_t n, uint32_t *label, uint32_t *msg, uint32_
 
 uint32_t bv_pick_sink(const uint8_t *p, uint32_t n)
 {
-    uint32_t at;
+    uint8_t seid;
+    return bv_sinks(p, n, &seid, 1u) ? seid : 0u;
+}
+
+uint32_t bv_sinks(const uint8_t *p, uint32_t n, uint8_t *out, uint32_t max)
+{
+    uint32_t at, count = 0;
     for (at = 2; at + 1u < n; at += 2) {           /* per endpoint: SEID << 2 | in use << 1; media type << 4 | TSEP << 3 */
         uint32_t seid = p[at] >> 2, inuse = (p[at] >> 1) & 1u, media = p[at + 1] >> 4, tsep = (p[at + 1] >> 3) & 1u;
-        if (!inuse && media == 0 && tsep == 1u && seid)
-            return seid;
+        if (!inuse && media == 0 && tsep == 1u && seid && count < max)
+            out[count++] = (uint8_t)seid;
     }
-    return 0;
+    return count;
 }
 
 int bv_caps_sbc(const uint8_t *p, uint32_t n, uint8_t sbc[4])
@@ -52,7 +58,7 @@ int bv_caps_sbc(const uint8_t *p, uint32_t n, uint8_t sbc[4])
 
 int bv_sbc_choose(const uint8_t cap[4], uint8_t conf[4])
 {
-    uint32_t freq = cap[0] & 0x20u ? 0x20u : cap[0] & 0x10u ? 0x10u : 0;   /* 44.1 kHz, else 48 kHz */
+    uint32_t freq = cap[0] & 0x20u;            /* 44.1 kHz: all we send (every sink has to take it) */
     uint32_t mode = cap[0] & 0x01u ? 0x01u : cap[0] & 0x02u ? 0x02u : 0;   /* joint stereo, else stereo */
     uint32_t blk = cap[1] & 0x10u ? 0x10u : 0, sub = cap[1] & 0x04u ? 0x04u : 0;
     uint32_t alloc = cap[1] & 0x01u ? 0x01u : cap[1] & 0x02u ? 0x02u : 0;  /* loudness, else SNR */

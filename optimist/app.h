@@ -52,6 +52,9 @@ void app_panic(void);
  * called once per main-loop pass, nonzero while it is still stopping, 0 when done (300 ms at most) */
 #define APP_UPDATE_BEGIN
 int app_update_begin(void);
+/* the Wi-Fi remote (fm1.toml wifi_remote: the builder's WIFI_REMOTE): a device that asks is let in on SYSTEM > WI-FI with
+ * SAVE (ui/optimist/op_wifi.c, plat_wifi_remote_admit), never by PLAY held, which is TEMPO here */
+#define APP_WIFI_ADMIT
 void app_ui_init(void);
 void app_frame(void);
 void app_input_only(void);

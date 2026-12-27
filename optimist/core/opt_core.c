@@ -82,6 +82,12 @@ static uint32_t opt_undo_cap(void)
  * the sound for the whole erase (a flash part with no erase suspend: plat_flash_held) makes the saves wait for the stop
  * again until the next start, as Optimist's FL_ERASE_HELD (ui/opt_storage.h st_erase) */
 static uint8_t live_save_off;
+#ifndef PLAT_HOST
+#include "opt_dim.h"                     /* (app.h's, which this unit does not include) */
+#if !(defined(FM1B_ERASE_SLICED) && FM1B_ERASE_SLICED)
+#error "LIVE_SAVE needs fm1-base's erases in short windows (FM1B_ERASE_SLICED: gen_optimist.py dim_header, app.h)"
+#endif
+#endif
 #endif
 /* HOT / HOT2 (core.h): Optimist's audio path in RAM code (its app.ld .ram_hot / .ram_hot2, copied at boot by its
  * main.c), out of the XIP cache's way. Here both are fm1-base's app RAM code (plat.h PLAT_RAM_CODE: section .app_ram

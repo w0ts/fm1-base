@@ -151,6 +151,8 @@ def dim_header(flags, path):
         text += f"#define OPT_CANVAS_ROWS {rows}u\n"
     if "LCD_BAUD" in flags:                    # (the panel's clock for device/lcd.c, which sees no felucca_config.h)
         text += f"#ifndef LCD_BAUD\n#define LCD_BAUD {str(flags['LCD_BAUD']).rstrip('u')}u\n#endif\n"
+    if flags.get("FELUCCA_LIVE_SAVE", 0):      # (saves while playing: the erases in short windows, opt-in since 2026-11-06;
+        text += "#define FM1B_ERASE_SLICED 1\n"   # without it each holds the interrupts ~17 ms: USB audio lost 50 ms a save)
     if not path.exists() or path.read_text() != text:
         path.write_text(text)
 

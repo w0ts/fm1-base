@@ -378,6 +378,10 @@ def ram_code_allow(flags):
     # console, which takes its endpoint: synths and synths-2 have neither, "ut_mix is no function in RAM code", 2026-11-02)
     if flags.get("FELUCCA_CDC", 0) or not flags.get("FELUCCA_USB_AUDIO", 0):
         out = [f for f in out if f != "ut_mix"]
+    # (USB_AUDIO_8: a drum lane's stereo tap, io/usb/ua_mx.h ua_mx_lane, is XIP code; the drum inserts' RAM code calls it
+    # through FAR, once a voice's block, only for a lane on a USB channel)
+    elif flags.get("FELUCCA_USB_AUDIO_8", 0):
+        out += ["dins_post?"]
     return out
 
 
@@ -445,8 +449,13 @@ def conf():
               "usb_audio_split = false", sep="\n")
     else:
         # USB audio as Optimist's own presents it (fm1.toml): two devices, named, the output on the FM-1's clock
+        ch = 8 if flags.get("FELUCCA_USB_AUDIO", 0) and flags.get("FELUCCA_USB_AUDIO_8", 0) else 4
         print("usb_audio_out_feedback = true", "usb_audio_split = true",
-              'usb_audio_in_channel_names = ["CH1", "CH2", "CH3", "CH4"]', sep="\n")   # (the devices' names follow usb_name_fn: "FM1-XXXX In" / "Out")
+              f"usb_audio_in_channels = {ch}",             # (8: USB_AUDIO_8, 16 bits; 4: 24 bits)
+              "usb_audio_in_channel_names = [" + ", ".join(f'"CH{i + 1}"' for i in range(ch)) + "]", sep="\n")   # (the devices' names follow usb_name_fn: "FM1-XXXX In" / "Out")
+        if ch == 8:
+            print("usb_audio_in_host_clock = false")     # (the FM-1's own rate: resampling eight took 15 % of the CPU more and
+                                                         # the audio broke up, measured on an FM-1 2026-12-27)
         if flags.get("FELUCCA_USB_AUDIO", 0) and flags.get("FELUCCA_ARENA_KB", 0):
             print('usb_audio_mem = "app"')            # (its rings lent by the arena only while the computer streams, with
                                                          # the render's own buffers: core/opt_lend.h L_UAC; else static)

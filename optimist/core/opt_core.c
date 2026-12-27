@@ -157,8 +157,8 @@ static void opt_link_tick(void);               /* (ui/opt_wifi.h: Link's MIDI cl
  * bits (<< 8: the 16 bits its PCM24 sends, ua_encode, with felucca-bsp's 24 bits of headroom unused); app_usb_capture
  * hands felucca-bsp the render's (APP_USB_CAPTURE: resampled there to the computer's clock with usb_audio_in_host_clock,
  * as Optimist's own ua_rs does) */
-#define UA_CAP_CHANNELS 4u                         /* (usb_audio_stream.c's: fm1.toml usb_audio_in_channels = 4) */
-_Static_assert(NTRK == UA_CAP_CHANNELS, "the default routing hands the stems (NTRK a frame) over as the channels");
+#define UA_CAP_CHANNELS UA_ROUTE_N                 /* (ua_tap.h: 4, or 8 with USB_AUDIO_8; gen_optimist.py conf() usb_audio_in_channels) */
+_Static_assert(FELUCCA_USB_AUDIO_8 || NTRK == UA_CAP_CHANNELS, "the default routing hands the stems (NTRK a frame) over as the channels");
 #include "io/usb/usb_audio_route.c"
 /* usb_audio_stream.c's counters as SYSTEM > INFO and USB STATS read them (op_project.c), from fm1-base's (felucca-bsp's
  * uac / uo: plat_usb_audio_stats, APP_USB_STATS) each main loop pass (opt_ua_poll): the output's (playback) runs dry

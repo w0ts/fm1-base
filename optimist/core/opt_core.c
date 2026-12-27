@@ -74,6 +74,7 @@ static uint32_t opt_undo_cap(void)
 #undef memmove
 #endif
 
+#define UA_CAP_24                                /* (io/usb/ua_tap.h: the capture is 24 bits here, ua_cap24) */
 #include "core/core.h"
 #if FELUCCA_LIVE_SAVE
 /* saving while playing (LIVE_SAVE, felucca.c's): fm1-base's erases run in windows of about 1 ms, the sound on between
@@ -219,7 +220,7 @@ static void opt_cap_block(const int32_t *o, uint32_t f, uint32_t n)
     const int32_t *c = ua_route(o, n);
     uint32_t i;
     for (i = 0; i < UA_CAP_CHANNELS * n && f * UA_CAP_CHANNELS + i < UA_CAP_CHANNELS * HALF_FRAMES; i++)
-        opt_cap[f * UA_CAP_CHANNELS + i] = clamp(c[i], -32768, 32767) * 256;
+        opt_cap[f * UA_CAP_CHANNELS + i] = ua_cap24(c[i]);
 }
 const int32_t *opt_core_capture(uint32_t n) { return opt_cap_on && n <= HALF_FRAMES ? opt_cap : 0; }
 /* the computer is streaming into the FM-1 (its packets moved within the last 300 ms, seen by opt_ua_poll; now:

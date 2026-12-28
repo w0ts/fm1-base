@@ -351,6 +351,7 @@ static void fake_join(void)                       /* the station "joined": the r
 }
 static void legs_tests(void)
 {
+    uint32_t lp_ip;
     plat_wifi_mode(WIFI_MODE_OFF);
     plat_wifi_set_jank(0);
     plat_usb_net_set(1);
@@ -419,6 +420,19 @@ static void legs_tests(void)
     plat_wifi_set_jank(1);
     net_run(3500);
     check(!LG_ON && wl.jn && un.up && JNK_UP && !jnk.beside, "WI-FI OFF: the leg is gone, MODE JANK's own service on the group's air and the cable as before");
+    /* WI-FI ON with no router: the group stays on its own channel, and the cable with it; a join: the cable alone on its leg */
+    lp_ip = wl.ip.ip;
+    wn_st.mode = WN_MODE_MAN;
+    net_run(500);
+    check(JNK_UP && !jnk.beside && wl.jn && un.up && !LG_ON && wl.ip.ip == lp_ip && plat_usb_net_addr() == lp_ip, "WI-FI ON, no router: the group's own air and the cable as they were, the same address");
+    wc_to(WC_PMK);
+    wc.job.done = 0;
+    jn_poll(), lg_poll(), un_poll();
+    check(!JNK_UP && LG_ON && un.up, "a join takes the radio: the cable goes on, on its own leg");
+    wc_to(WC_IDLE);
+    net_run(50);
+    check(JNK_UP && wl.jn && !LG_ON && un.up, "the join over with no router: the group and the cable together again");
+    plat_wifi_mode(WIFI_MODE_OFF);
     plat_wifi_set_jank(0);
     net_run(50);
 }

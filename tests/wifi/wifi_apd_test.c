@@ -713,6 +713,67 @@ int main(void)
         check(plat_wifi_jank_why() == 2, "... with its reason");
         wl.joined = wl.on = 0;
         wl.ip.ip = 0;
+        /* 13d. both switches ON and no router: the group on its own channel, the manager's search for a saved network a channel at a time */
+        plat_wifi_mode(WIFI_MODE_OFF);
+        tick(300);
+        {
+            uint8_t key[32] = {1};
+            uint32_t seen = 0, away = 0, n = 0, ip, sent_away = 0;
+            check(wn_put(&wn_st, (const uint8_t *)"HOME", 4, key) == 0, "a saved network, not in reach");
+            wn_st.mode = WN_MODE_AUTO;
+            (void)wn_set_jank(&wn_st, 1);
+            tick(500);
+            check(jnk.up && !jnk.beside && wl.jn && fm1_fake_ch == 1u && plat_wifi_jank_why() == 0 && plat_wifi_jank_locked() == 0,
+                  "WI-FI ON, no router: the group is on its own channel, not waiting");
+            tick(5000);                               /* (the first search, the quick one, done) */
+            check(jnk.up && wc.st == WC_IDLE && wc.sweeps >= 1u, "... the first search is over within 5 s");
+            ip = wl.ip.ip;
+            check(ip >> 16 == 0xA9FEu, "... at its own address");
+            wc.sweeps = 1u, wc.t_retry = ms - WC_RETRY_MS;   /* (AUTO's search is due, not the first one) */
+            m0 = wc.sweeps;
+            for (i = 0; i < 4000u && wc.sweeps == m0; i++) {
+                uint32_t t0 = ntx;
+                int was = fm1_fake_ch != 1u;
+                tick(5);
+                seen |= 1u << fm1_fake_ch;
+                n++;
+                away += fm1_fake_ch != 1u;
+                sent_away += was && fm1_fake_ch != 1u && ntx != t0;
+                if (!jnk.up || wl.ip.ip != ip)
+                    break;
+            }
+            check(wc.sweeps == m0 + 1u && seen == 0x3FFEu, "the search heard channels 1..13");
+            check(jnk.up && wl.ip.ip == ip, "... the group's service never stopped");
+            check(away * 100u < n * 20u, "... away less than a fifth of the time");
+            check(sent_away == 0u, "... nothing sent on another channel");
+            tick(5);
+            check(fm1_fake_ch == 1u && !jnk.off, "... and back on the group's channel after it");
+            plat_wifi_scanning(1);
+            m0 = wc.sweeps;
+            for (i = 0; i < 1000u && wc.sweeps == m0; i++)
+                tick(5);
+            check(wc.sweeps == m0 + 1u && i * 5u < 4500u, "the list on screen: its first sweep is a quick one");
+            for (away = n = i = 0; i < 4000u && wc.sweeps == m0 + 1u; i++) {
+                plat_wifi_scanning(1);                /* (as the app does, every pass) */
+                tick(5);
+                n++;
+                away += fm1_fake_ch != 1u;
+            }
+            check(wc.sweeps == m0 + 2u && away * 100u < n * 20u, "... the next ones leave the group its channel (Link can measure)");
+            for (i = 0; i < 400u && fm1_fake_ch == 1u; i++)
+                tick(5);
+            check(jnk.off, "... and go on while the list is there");
+            plat_wifi_mode(WIFI_MODE_JANK);
+            tick(5);
+            check(jnk.up && fm1_fake_ch == 1u && !jnk.off && wl.ip.ip == ip, "WI-FI turned OFF on another channel: back on the group's");
+            wn_st.mode = WN_MODE_AUTO;
+            tick(50);
+            check(jnk.up && wl.ip.ip == ip, "WI-FI turned ON: the group plays on");
+            wc_to(WC_PMK);
+            jn_poll();
+            check(!jnk.up && !wl.on && plat_wifi_jank_why() == 1, "a join takes the radio: JANK waits");
+            wn_forget(&wn_st, (uint32_t)wn_find(&wn_st, (const uint8_t *)"HOME", 4));
+        }
         plat_wifi_mode(WIFI_MODE_AP);                 /* (as the block before left it) */
         tick(300);
         run_until_up();

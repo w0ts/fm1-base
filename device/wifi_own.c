@@ -60,7 +60,7 @@ _Static_assert((int)WIFI_MODE_OFF == (int)WN_MODE_OFF && (int)WIFI_MODE_AUTO == 
 #define WC_RETRY_MS 20000u               /* AUTO: another round after a failure or nothing found */
 #define WC_LOST_MS 8000u                 /* joined, and nothing heard from the AP this long (its beacons): gone */
 #define WC_RADIO_MS 3000u                /* the radio is started this long after power-on at the earliest (the start's own work first) */
-#define OWN_RX_MAX 1024u                 /* the largest frame taken, with its receive header (a UDP datagram of 512 B and more fits) */
+#define OWN_RX_MAX FM1_WIFI_RX_MAX        /* the longest frame the MAC hands over: one longer than the buffer would stay half read in its queue, and what follows be misread */
 #define OWN_UDP_MAX 512u                 /* the largest datagram sent */
 
 /* ---- the radio's two buffers: main RAM below FM1_WIFI_DMA_TOP (tools/build.py checks their addresses in the map) */

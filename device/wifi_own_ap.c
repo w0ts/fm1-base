@@ -660,7 +660,7 @@ static void wa_poll(void)                               /* once a main-loop pass
         else if (r > 0 && wa.by_mode && !wn_st.ap.ch) {   /* CHANNEL AUTO: the channels heard first */
             wn_scan_clear(&wc_tab);
             wc.ch = 1;
-            fm1_wifi_mac_wr(FM1_WIFI_RX_FILTER, FM1_WIFI_RX_FILTER_ALL);
+            wt_filter(FM1_WIFI_RX_FILTER_ALL);
             fm1_wifi_set_channel(wc.ch);
             wa.t_scan = now;
             wa.st = WA_SCAN;

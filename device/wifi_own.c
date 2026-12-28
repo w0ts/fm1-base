@@ -151,6 +151,7 @@ static void own_store_poll(void)                 /* a change saved from the main
 /* ---- the radio */
 static void wt_prepare(uint32_t len, uint32_t wcid, uint32_t ack);   /* (wifi_own_tune.c: a frame at the tuning's rate) */
 static void wt_radio_up(void);
+static void wt_filter(uint32_t v);               /* (the MAC's receive filter: every write of it, so the tuning knows what is in) */
 static void wt_heard(int8_t rssi);
 static int own_radio_started(void) { return fm1_wifi_is_up(); }
 /* the Wi-Fi side up: 1 now (or already), 0 not yet (Bluetooth still starting), -1 it cannot (no radio in this build) */
@@ -1162,7 +1163,7 @@ static void wc_next(uint32_t ch, uint32_t now)    /* a scan's next channel: at o
 static void wc_sweep(void)                        /* a scan from channel 1 */
 {
     wc.ch = 1;
-    fm1_wifi_mac_wr(FM1_WIFI_RX_FILTER, FM1_WIFI_RX_FILTER_ALL);
+    wt_filter(FM1_WIFI_RX_FILTER_ALL);            /* (JANK's own is back with its channel: wt_poll) */
     wc_tune();
     wc_to(WC_SCAN);
 }

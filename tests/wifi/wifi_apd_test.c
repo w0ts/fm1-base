@@ -718,7 +718,7 @@ int main(void)
         tick(300);
         {
             uint8_t key[32] = {1};
-            uint32_t seen = 0, away = 0, n = 0, ip, sent_away = 0;
+            uint32_t seen = 0, away = 0, n = 0, ip, sent_away = 0, filt_bad = 0;
             check(wn_put(&wn_st, (const uint8_t *)"HOME", 4, key) == 0, "a saved network, not in reach");
             wn_st.mode = WN_MODE_AUTO;
             (void)wn_set_jank(&wn_st, 1);
@@ -729,6 +729,7 @@ int main(void)
             check(jnk.up && wc.st == WC_IDLE && wc.sweeps >= 1u, "... the first search is over within 5 s");
             ip = wl.ip.ip;
             check(ip >> 16 == 0xA9FEu, "... at its own address");
+            check(reg(FM1_WIFI_RX_FILTER) == WT_FILT_JANK && wt.filt, "... and the group's receive filter is back after it (not everything in)");
             wc.sweeps = 1u, wc.t_retry = ms - WC_RETRY_MS;   /* (AUTO's search is due, not the first one) */
             m0 = wc.sweeps;
             for (i = 0; i < 4000u && wc.sweeps == m0; i++) {
@@ -738,6 +739,7 @@ int main(void)
                 seen |= 1u << fm1_fake_ch;
                 n++;
                 away += fm1_fake_ch != 1u;
+                filt_bad += reg(FM1_WIFI_RX_FILTER) != (jnk.off ? FM1_WIFI_RX_FILTER_ALL : WT_FILT_JANK);
                 sent_away += was && fm1_fake_ch != 1u && ntx != t0;
                 if (!jnk.up || wl.ip.ip != ip)
                     break;
@@ -746,6 +748,7 @@ int main(void)
             check(jnk.up && wl.ip.ip == ip, "... the group's service never stopped");
             check(away * 100u < n * 20u, "... away less than a fifth of the time");
             check(sent_away == 0u, "... nothing sent on another channel");
+            check(filt_bad == 0u, "... everything in while the scan listens (beacons), the group's filter on its own, at every step");
             tick(5);
             check(fm1_fake_ch == 1u && !jnk.off, "... and back on the group's channel after it");
             plat_wifi_scanning(1);

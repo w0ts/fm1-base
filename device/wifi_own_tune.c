@@ -29,7 +29,8 @@ static struct {
     uint8_t up;                          /* the Wi-Fi side is up (own_radio_up) */
     uint8_t cal;                         /* (a) the VM: 0 not read yet, 1 a valid 187 read, 2 none */
     uint8_t cal_in;                      /* .. its fields are in the PHY now */
-    uint8_t filt;                        /* (b) the station filter is in */
+    uint8_t filt;                        /* (b) a station filter is in (filt_v) */
+    uint32_t filt_v;                     /* .. the filter written last (0: none yet, everything in) */
     uint8_t gain;                        /* (c) the highest AGC gain in the PHY (once up) */
     uint8_t fbk;                         /* (f) the MAC's fallback table written */
     uint8_t cnt;                         /* the MAC's counters are being read once a second */
@@ -153,21 +154,27 @@ static void wt_cnt_poll(void)            /* oq_poll's: a second's counts while m
 }
 
 /* ---- each pass (wifi_poll) */
+static void wt_filter(uint32_t v)
+{
+    fm1_wifi_mac_wr(FM1_WIFI_RX_FILTER, v);
+    wt.filt_v = v;
+    wt.filt = v != FM1_WIFI_RX_FILTER_ALL;
+}
 static void wt_poll(void)
 {
     uint32_t m = wt_mask(), now = own_ms();
-    int assoc = wt_assoc(), want;
+    int assoc = wt_assoc();
+    uint32_t want = FM1_WIFI_RX_FILTER_ALL;
     if (assoc && !wt.joined) {           /* a new join: its own signal mean, the fast rate to begin with */
         wt.ema = 0;
         wt.t_heard = now;
         wt_rate_reset(&wt.rate, now);
     }
     wt.joined = (uint8_t)assoc;
-    want = (assoc || WL_JN) && (m & WT_FILT);   /* (b) */
-    if (want != wt.filt) {
-        fm1_wifi_mac_wr(FM1_WIFI_RX_FILTER, !want ? FM1_WIFI_RX_FILTER_ALL : WL_JN ? WT_FILT_JANK : FM1_WIFI_RX_FILTER_STA);
-        wt.filt = (uint8_t)want;
-    }
+    if (m & WT_FILT)                     /* (b); a scan's moment away from JANK's channel: everything in, it wants the beacons */
+        want = WL_JN ? jn_away() ? FM1_WIFI_RX_FILTER_ALL : WT_FILT_JANK : assoc ? FM1_WIFI_RX_FILTER_STA : FM1_WIFI_RX_FILTER_ALL;
+    if (want != (wt.filt_v ? wt.filt_v : FM1_WIFI_RX_FILTER_ALL))
+        wt_filter(want);
     if (assoc && (m & WT_AGC))           /* (c) */
         wt_gain(!wt.ema || now - wt.t_heard >= WT_AGC_IDLE_MS ? WT_AGC_FREE : wt_agc_next(wt.gain, (wt.ema - 8) / 16));
     else

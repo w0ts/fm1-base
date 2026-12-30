@@ -15,9 +15,9 @@ and `fm1.toml`'s settings to change before 1.0.
 The template (`template/`) runs on an FM-1: screen, keys and their LEDs, sound, MASTER, encoders, settings kept
 across a power cycle, USB-MIDI both ways, the screen reader, and an update started from the template itself. The same
 app runs on the computer in the host simulator and in the browser: try the template's at
-<https://charlesvestal.github.io/fm1-base/emu/>.
+<https://tidelands.github.io/fm1-base/emu/>.
 
-    git clone --recursive https://github.com/charlesvestal/fm1-base
+    git clone --recursive https://github.com/tidelands/fm1-base
 
 To build for the FM-1 you need JieLi's Linux toolchain and three files of the AC79 SDK. `tools/get_toolchain.sh`
 fetches the latest toolchain into `~/.jieli` (the quick way; set `JIELI_TOOLCHAIN` and `AC79_SDK`). Or pin
@@ -70,7 +70,7 @@ parts it has.
 | USB audio's counters (packets, rings run dry or full, the feedback, the streams chosen) for the app's own page | `#define APP_USB_STATS` in app.h | `plat_usb_audio_stats` |
 | The USB audio in the host simulator: a computer's recording and playing as WAV files (one clock) | nothing | the script's `usb_rec FILE`, `usb_recstop`, `usb_play FILE`, `usb_play off`; `expect usb_rec_frames` / `usb_play_frames` |
 | Screen mirroring: the screen and panel live on a computer (web/mirror, a PNG with `tools/fm1_mirror.py`), the panel played from it; with the own Wi-Fi stack over Wi-Fi too, several viewers at once, paired by a code on the screen (docs/wifi/REMOTE.md, `tools/fm1_mirror_wifi.py`) | `mirror = true` (Wi-Fi: `wifi_remote = true`, with `wifi = true`, `wifi_stack = "own"`) | nothing; `APP_REDRAW` (what a slow link dropped, drawn again) or `APP_MIRROR_ROW` (sent again from the app's framebuffer), `APP_MIRROR_TEST` (a test session from the remote) |
-| A microSD card and its files (a card mod: the [m-card](https://github.com/jvitkauskas/m-card) board on the FM-1; [docs/SD.md](docs/SD.md)) | `sd = true` | `plat_sd_start`, `plat_sd_state`, `plat_sd_what`, `plat_sd_info`; FatFs's `f_open`, `f_read`, `f_write`, `f_lseek`, `f_opendir` ... (`#include "fatfs/ff.h"`); raw sectors `plat_sd_read`, `plat_sd_write`; with `msc = true`, the card as a USB drive: `plat_sd_disk`, `plat_sd_disk_poll` |
+| A microSD card and its files (a card mod: the [m-card](https://github.com/tidelands/m-card) board on the FM-1; [docs/SD.md](docs/SD.md)) | `sd = true` | `plat_sd_start`, `plat_sd_state`, `plat_sd_what`, `plat_sd_info`; FatFs's `f_open`, `f_read`, `f_write`, `f_lseek`, `f_opendir` ... (`#include "fatfs/ff.h"`); raw sectors `plat_sd_read`, `plat_sd_write`; with `msc = true`, the card as a USB drive: `plat_sd_disk`, `plat_sd_disk_poll` |
 | An m-app from the card opened by the firmware, such as the sampler, and what it made given back ([docs/MAPPS.md](docs/MAPPS.md)) | `mapps = true` (needs `sd = true`) | `lib/mapp.h`: `mapp_call`, `mapp_reply` |
 | Backup and restore of the app's saved objects over USB, all or nothing (web/backup, `tools/fm1_backup.py`) | `backup = true` | app.h: `APP_BACKUP_OBJS`, `APP_BACKUP_MAGIC`, `APP_BACKUP_VERSION`, `APP_BACKUP_WHAT`; `app_backup_playing`, `_flush`, `_hold`, `_restored` |
 | The companion services over USB: what the firmware is and has, the app's files and parameters, for a generic page or tool (docs/COMPANION.md, `tools/fm1_companion.py`) | `companion = true` | app.h: `APP_COMPANION_EXTRAS` (optional); files: `APP_FILES`, `app_file`, `app_file_read`, `_begin`, `_write`, `_commit`, `_delete`, `_busy` (`plat_file_*`: a file kept in the data area, A / B); parameters: `APP_PARAMS`, `app_param`, `app_param_group`, `app_param_get`, `_set` |
@@ -352,7 +352,7 @@ the firmware's licence: it asks. Relicensing to MPL-2.0 is needed only to link J
 are). To move a firmware with Claude Code, run this from inside its repository (Node.js's `npx` fetches the skill
 into the project):
 
-    npx degit --force charlesvestal/fm1-base/skill/felucca-to-fm1-base .claude/skills/felucca-to-fm1-base && claude "Move this firmware onto fm1-base with the felucca-to-fm1-base skill"
+    npx degit --force tidelands/fm1-base/skill/felucca-to-fm1-base .claude/skills/felucca-to-fm1-base && claude "Move this firmware onto fm1-base with the felucca-to-fm1-base skill"
 
 Claude starts with the inventory and shows it before changing anything. To have the skill in every project instead,
 fetch it to `~/.claude/skills/felucca-to-fm1-base`. It reads as plain instructions too, without Claude.

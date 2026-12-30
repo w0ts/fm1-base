@@ -12,13 +12,24 @@
  *   events    touch_take: each press (TOUCH_PRESS, with its velocity) and release of a sensed key, in order; a key
  *             that bounces open is pressed again without a release (a retrigger). Call touch_update every frame
  *             for the pressure.
- *   state     touch_poll every frame, then touch_keys (every key held, sensed or not: plat_keys for the top row)
+ *             The top row's keys: from touch_keys, called every frame, with touch_vel.
+ *   state     touch_poll every frame, then touch_keys (every key held, sensed or not; a top-row press waits there for
+ *             its first reading, ~3 ms)
  *             and touch_vel (the velocity of a key's last press); touch_poll keeps the pressure too. */
 #pragma once
 #include <stdint.h>
 
 #define APP_KEY_SENSE                   /* the scan's readings come here (device/unity.c, host/plat_host.c) */
 void app_key_sample(uint32_t key, uint32_t v, uint32_t ticks, int driven);
+#define APP_KEY_SENSE_LIT               /* and with how many LEDs were lit in the key's column (device/unity.c) */
+void app_key_sample_lit(uint32_t key, uint32_t v, uint32_t ticks, int driven, uint32_t nlit);   /* nlit: LEDs lit */
+/* KEY READ: 0 BLANK (the default: a held key's column goes dark while it is read), 1 COMPENSATE (it stays lit, the
+ * LEDs' pull subtracted) */
+void touch_key_read(int compensate);
+int touch_key_read_mode(void);
+typedef struct { uint8_t key, nlit, driven, dark; uint16_t raw, corr; int16_t off; } touch_kl_t;
+void touch_kl_view(touch_kl_t *o);     /* the last held key's last reading */
+uint32_t touch_kl_dark_pm(uint32_t key);
 int app_key_drive(uint32_t key);
 void app_key_probe(uint32_t key, uint32_t v, uint32_t pressed);
 int app_key_led_ok(uint32_t key);

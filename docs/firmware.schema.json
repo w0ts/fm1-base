@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/charlesvestal/fm1-base/blob/main/docs/firmware.schema.json",
+  "$id": "https://github.com/tidelands/fm1-base/blob/main/docs/firmware.schema.json",
   "title": "firmware.json",
   "description": "A firmware's description for firmware hubs, schema 1 (docs/FIRMWARE-JSON.md). Readers ignore keys they do not know; hubs keep their own data under keys starting with x-.",
   "type": "object",

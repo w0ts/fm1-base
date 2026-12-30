@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 Charles Vestal */
 /* A firmware opens an m-app and gets an answer (fm1.toml mapps = true: FM1B_MAPPS; needs sd; docs/MAPPS.md). An m-app
- * is a RAM app on the m-card (github.com/jvitkauskas/m-apps, /MBOOT/APPS/NAME/BOOT.APP). The firmware writes what it
+ * is a RAM app on the m-card (github.com/tidelands/m-apps, /MBOOT/APPS/NAME/BOOT.APP). The firmware writes what it
  * asks for on the card and restarts; the start loads the app into RAM in the firmware's place; the app writes its
  * answer and restarts, and the firmware reads it. Nothing in the flash changes. Main loop only, the card started. */
 #pragma once

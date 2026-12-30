@@ -67,8 +67,15 @@
 #endif
 #ifdef APP_KEY_SENSE              /* the keys' readings (plat_sense) to the app, by key: 0..26 */
 #define FM1_KEY_OF(col, rowbit) ((uint32_t)FM1_KEYMAP[rowbit][col] - 14u)
+#ifdef APP_KEY_SENSE_LIT          /* (lib/touch.h: with how many of the column's LEDs were lit) */
+#define FM1_INPUT_ANALOG(col, rowbit, v, driven) \
+    (FM1_KEYMAP[rowbit][col] >= 14 ? app_key_sample_lit(FM1_KEY_OF(col, rowbit), (v), fm1_ticks(), (int)(driven), \
+                                                       FM1_LIT_N(fm1_an.lit)) : (void)0)
+#define FM1_LIT_N(m) ((((m) >> 1) & 1u) + (((m) >> 2) & 1u) + (((m) >> 3) & 1u) + (((m) >> 4) & 1u))   /* LEDs lit */
+#else
 #define FM1_INPUT_ANALOG(col, rowbit, v, driven) \
     (FM1_KEYMAP[rowbit][col] >= 14 ? app_key_sample(FM1_KEY_OF(col, rowbit), (v), fm1_ticks(), (int)(driven)) : (void)0)
+#endif
 #define FM1_INPUT_DRIVE(col, rowbit) (FM1_KEYMAP[rowbit][col] >= 14 && app_key_drive(FM1_KEY_OF(col, rowbit)))
 #define FM1_INPUT_PROBE(col, rowbit, v, pressed) \
     (FM1_KEYMAP[rowbit][col] >= 14 ? app_key_probe(FM1_KEY_OF(col, rowbit), (v), (pressed)) : (void)0)
@@ -194,7 +201,7 @@ static volatile uint32_t fm1_ms;  /* milliseconds since boot (TIMER4-based, TIME
 #endif
 #define FELUCCA_UAC FM1B_UAC
 #ifndef FM1B_UAC_48K
-#define FM1B_UAC_48K 0            /* 48 kHz too: needs uac_fir.h, the resampler's filter (not in fm1-base yet) */
+#define FM1B_UAC_48K 0            /* 48 kHz too (chip/uac_fir.h, the resampler's filter) */
 #endif
 #define FELUCCA_UAC_48K FM1B_UAC_48K
 #ifndef FM1B_UAC_OUT
@@ -205,6 +212,10 @@ static volatile uint32_t fm1_ms;  /* milliseconds since boot (TIMER4-based, TIME
 #define FM1B_UAC_CH 2             /* the USB audio input's channels: 2 the master, else the app's (APP_USB_CAPTURE) */
 #endif
 #define FELUCCA_UAC_CH FM1B_UAC_CH
+#ifndef FM1B_UAC_2CH
+#define FM1B_UAC_2CH 0            /* 1: the app may present its N channels as the stereo input (plat_usb_audio_stereo) */
+#endif
+#define FELUCCA_UAC_2CH FM1B_UAC_2CH
 #ifndef FM1B_UAC_24
 #define FM1B_UAC_24 0             /* 1: 24-bit too (the input's alt setting 2; alt 1 stays 16-bit) */
 #endif
@@ -627,6 +638,7 @@ static uint32_t mirror_in_buttons(void) { return 0; }
 static uint32_t mirror_in_keys(void) { return 0; }
 static int32_t mirror_in_enc(int role) { (void)role; return 0; }
 static uint32_t mirror_in_master(uint32_t pot) { return pot; }
+static int mirror_muted(void) { return 0; }
 static void mirror_enc(int role, int32_t n) { (void)role, (void)n; }
 static void mirror_leds(uint32_t buttons, uint32_t keys, uint32_t dim_buttons, uint32_t dim_keys)
 {

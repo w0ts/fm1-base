@@ -81,7 +81,7 @@ APP_DIR holds the app (app.h, app.c, its sources) and its fm1.toml:
                              whose arena gets them back while Bluetooth audio is off. Default "static"
   bt_audio_jobs = true       with bt_audio and cpu2: the app runs the stream's SBC frames as render jobs (plat.h plat_bta_job*,
                              FM1B_BTA_JOBS): 1,280 B more pool for the two kept frames. Off by default: the feed
-                             encodes them, and the calls do nothing. Not with cpu2_fallback
+                             encodes them, and the calls do nothing
   bt_audio_buffer = 12       with bt_audio: packets (8.7 ms each, 24 at most) held back when the stream starts, then sent
                              evenly, so a render that falls behind for a moment leaves no gap in the headphones (FM1B_BTA_BUFFER,
                              bt/br/bt_pace.c). It adds that much latency and no RAM. Off (0) by default
@@ -95,6 +95,9 @@ APP_DIR holds the app (app.h, app.c, its sources) and its fm1.toml:
   usb_audio_channels = 10    the USB audio input's channels, 4, 6, 8 or 10 (the default 2: the master alone): the master on 1 and
                              2, the app's own on 3..N (FM1B_UAC_CH: plat_usb_ch in plat.h; felucca-bsp FELUCCA_UAC_CH).
                              44.1 kHz only; the ring takes 2 N bytes a frame (768 frames with FM1B_UAC_DEEP: 15 KB at 10)
+  usb_audio_stereo = true    with usb_audio_channels: the app may present the input as a plain stereo one, the master at 44.1 or
+                             48 kHz as the host asks (plat_usb_audio_stereo; FM1B_UAC_2CH, felucca-bsp FELUCCA_UAC_2CH), for
+                             phones; not with the console. 0.5 KB of RAM, ~6 KB of flash (the resampler's filter)
   usb_audio_first = true     the USB audio streaming interfaces listed first in the audio control collection
                              (felucca-bsp FELUCCA_UAC_AS_FIRST, from Felucca 1.5.1): macOS then shows the FM-1 as an audio
                              device beside its MIDI; bcdDevice +0.08 (a changed device to the computer). Not enough
@@ -458,7 +461,7 @@ own instead, with the tree read-only (tc). The package's three SDK files come fr
 .toolchain/ac79-sdk (the same script).
 
   toolchain = "open"         (or FM1B_TOOLCHAIN=open in the environment; "jieli", the default, over fm1.toml's) the open
-                             pi32v2 LLVM toolchain instead (github.com/jvitkauskas/pi32v2-llvm: clang, ld.lld,
+                             pi32v2 LLVM toolchain instead (github.com/tidelands/pi32v2-llvm: clang, ld.lld,
                              llvm-objcopy, llvm-objdump), run natively, no container: FM1B_OPEN_TC its bin/ (default
                              ~/.pi32v2-llvm/current/bin). JieLi's -mfprev1 is left out (open_tool); llvm-objdump's text
                              is rewritten as JieLi's objdump's for the checks (open_dis). FM1B_OPEN_CFLAGS: more flags for
@@ -592,11 +595,11 @@ def toolchain():
 
 def open_tc():
     """the open toolchain's bin/ (FM1B_TOOLCHAIN=open or fm1.toml toolchain = "open"): pi32v2-llvm's clang, ld.lld and
-    binary tools (github.com/jvitkauskas/pi32v2-llvm), run natively; FM1B_OPEN_TC, else ~/.pi32v2-llvm/current/bin"""
+    binary tools (github.com/tidelands/pi32v2-llvm), run natively; FM1B_OPEN_TC, else ~/.pi32v2-llvm/current/bin"""
     d = Path(os.environ.get("FM1B_OPEN_TC") or Path.home() / ".pi32v2-llvm" / "current" / "bin").expanduser()
     if not (d / "clang").exists() or not (d / "ld.lld").exists():
         raise SystemExit(f"build: the open toolchain is not at {d} (FM1B_OPEN_TC: its bin/, with clang and ld.lld; "
-                         "github.com/jvitkauskas/pi32v2-llvm releases)")
+                         "github.com/tidelands/pi32v2-llvm releases)")
     return d.resolve()
 
 
@@ -1188,17 +1191,13 @@ def bta_buffer_flags():
 
 def bta_jobs_flags():
     """fm1.toml bt_audio_jobs = true (with bt_audio): the app runs the stream's SBC frames as render jobs (plat.h
-    plat_bta_job*, FM1B_BTA_JOBS). It needs cpu2 (the jobs' lock is the two cores'), and not cpu2_fallback: a second core
-    retired in the middle of a job leaves its frame in flight and the lock's flag set, and the feed's flush would wait
-    for it in the audio interrupt until the watchdog restarts"""
+    plat_bta_job*, FM1B_BTA_JOBS). It needs cpu2 (the jobs' lock is the two cores'). With cpu2_fallback a second core
+    retired in the middle of a job leaves its frame in flight and the lock's flag set: the feed lets both go and encodes
+    that frame itself (bt_keep.c ba_keep_lost)"""
     if not CONF.get("bt_audio_jobs"):
         return []
     if not CONF.get("cpu2"):
         raise SystemExit("build: fm1.toml bt_audio_jobs = true needs cpu2 = true (the jobs' lock is the two cores')")
-    if CONF.get("cpu2_fallback"):
-        raise SystemExit("build: fm1.toml bt_audio_jobs = true does not go with cpu2_fallback = true (a second core retired "
-                         "in the middle of a job leaves its frame in flight, and the feed would wait for it in the audio "
-                         "interrupt until the watchdog restarts): leave cpu2_fallback off, a failure then restarts the FM-1")
     return ["-DFM1B_BTA_JOBS=1"]
 
 
@@ -2254,6 +2253,10 @@ def opt_flags():
         flags.append("-DFM1B_LCD_SLOW_NEWER=1")   # (lcd.c LCD_BAUD_NEWER 4: 12 MHz on a newer FM-1, with lcd_panel)
     if usb_audio_channels() > 2:
         flags.append(f"-DFM1B_UAC_CH={usb_audio_channels()}")  # (the host and the web: plat_usb_ch's stand-in)
+        if CONF.get("usb_audio_stereo"):
+            flags.append("-DFM1B_UAC_2CH=1")
+    elif CONF.get("usb_audio_stereo"):
+        raise SystemExit("fm1.toml usb_audio_stereo: with usb_audio_channels (2 channels are the stereo input already)")
     if "-DFM1B_COMPANION=1" in flags and PRODUCT:
         flags.append(f'-DFELUCCA_ID="{PRODUCT}"')   # (the capability query's identity in the simulator and the browser too:
                                                  # the device's build passes it anyway: the same define twice)
@@ -2612,7 +2615,7 @@ def build_rfm1():
                          "the data does not fit)")
     manifest = {"rfm1": 1, "abi": 6, "id": rid, "name": app_name, "version": version, "license": licence,
                 "source_url": source_url, "authors": authors,
-                "glue_url": f"https://github.com/charlesvestal/fm1-base/tree/{base_head}" if base_head else None,
+                "glue_url": f"https://github.com/tidelands/fm1-base/tree/{base_head}" if base_head else None,
                 "built_by": f"fm1-base {base_head[:7]} tools/build.py --rfm1, zig cc {zig_version}", "memory_mib": mem}
     manifest = {k: v for k, v in manifest.items() if v}
     import json

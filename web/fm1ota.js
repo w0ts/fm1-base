@@ -457,7 +457,7 @@ export class Updater {
     return back.id.text;
   }
 
-  // m-bootloader (github.com/jvitkauskas/m-bootloader, MIT) after an install: the running firmware (product)
+  // m-bootloader (github.com/tidelands/m-bootloader, MIT) after an install: the running firmware (product)
   // stages the package's installer (no flash.bin: any well-made writer, felucca-bsp chip/ota.c) and resets; the bootloader
   // runs it, it rewrites the boot area [0, 0x4000) only and restarts into the firmware. It never talks to us:
   // we wait for the firmware to come back. A firmware that does not know it refuses it, and nothing is written.

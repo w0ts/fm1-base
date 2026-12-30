@@ -488,6 +488,12 @@ void plat_host_patience(uint32_t try_ms, uint32_t total_ms)
 /* USB audio full: the render at full level for the USB audio input, MASTER after it (main_fm1.c render_block) */
 static volatile uint8_t uac_full;
 void plat_usb_audio_full(int on) { uac_full = (uint8_t)(on != 0); }
+/* USB audio with the app's channels presented as the stereo input (fm1.toml usb_audio_stereo) */
+#if FM1B_UAC_2CH
+void plat_usb_audio_stereo(int on) { usb_uac_stereo(on != 0); }
+#else
+void plat_usb_audio_stereo(int on) { (void)on; }
+#endif
 /* USB audio output as the app's input (app.h APP_USB_ROUTE): the route asked, and the block app_render may read
  * (main_fm1.c render_block); without usb_audio_out, never a block */
 #ifdef APP_USB_ROUTE
@@ -789,7 +795,15 @@ _Static_assert(sizeof(FM1B_USB_SERIAL_MIX) == 25, "FM1B_USB_SERIAL_MIX: 24 hex d
 const char *FELUCCA_USB_SERIAL_FN(void)
 {
     static char sn[25];
+#if FM1B_UAC_2CH
+    /* presented as the stereo input, another device to the computer (as for another configuration: usb_serial_mix.h) */
+    (void)usb_serial_make(sn, plat_chip_uid(), FM1B_SERIAL_MIX);
+    if (uac_two && sn[0])
+        sn[23] = "0123456789ABCDEF"[usb_serial_nibble(sn[23]) ^ 8u];
+    return sn;
+#else
     return usb_serial_make(sn, plat_chip_uid(), FM1B_SERIAL_MIX);
+#endif
 }
 #endif
 int plat_dev_id(void) { return plat_uid_hash16(plat_chip_uid()); }

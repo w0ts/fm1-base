@@ -276,20 +276,19 @@ int cs_open(const char *path, cs_src_t *s, FIL *keep)
     /* its sectors: FatFs's link map (fast seek), as runs of the card's sectors */
     fp->cltbl = tbl;
     tbl[0] = sizeof tbl / sizeof tbl[0];
-    if (f_lseek(fp, CREATE_LINKMAP) != FR_OK) {
-        rc = tbl[0] > sizeof tbl / sizeof tbl[0] ? CS_E_FRAG : CS_E_IO;
-        fp->cltbl = 0;
-        goto out;
+    if (f_lseek(fp, CREATE_LINKMAP) != FR_OK) {      /* (more pieces than the table has room for: the first CS_RUNS) */
+        rc = tbl[0] <= sizeof tbl / sizeof tbl[0] ? CS_E_IO : s->fmt == CS_DD4 ? CS_E_FRAG : 0;
+        if (rc) {
+            fp->cltbl = 0;
+            goto out;
+        }
+        tbl[1 + 2 * CS_RUNS] = 0;
     }
     {
         const FATFS *fs = fp->obj.fs;
         uint32_t fsec = 0;
         s->nrun = 0;
         for (const DWORD *t = tbl + 1; t[0]; t += 2) {
-            if (s->nrun == CS_RUNS) {
-                rc = CS_E_FRAG;
-                break;
-            }
             cs_run_t *r = &s->run[s->nrun++];
             r->fsec = fsec;
             r->lba = (uint32_t)(fs->database + (LBA_t)fs->csize * (t[1] - 2u));

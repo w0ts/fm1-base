@@ -5,10 +5,14 @@
  * APP_TOUCH. */
 #include "sense.c"
 
-/* the scale, tuned by playing (CTL-1, 2026-10-15): the analog keys' driven reading for 127 and for 1, the curve's
- * exponent x 100 at curve 0; the top row's probe 0 / 43, its exponent 2.40 */
-#define TOUCH_FIRM 530u
-#define TOUCH_LIGHT 896u
+/* the scale, from presses played soft, normal and hard on an FM-1 (2026-12-29, tests/touch_test.c): the analog keys'
+ * driven reading for 127, where it starts and the range it follows the playing in (sense.c sense_learn_firm), and for
+ * 1, just under the lightest press that still seats (light presses land at 860..1005); the curve's exponent x 100 at
+ * curve 0; the top row's first reading 0 / 43, its exponent 1.35 */
+#define TOUCH_FIRM 640u
+#define TOUCH_FIRM_LO 520u
+#define TOUCH_FIRM_HI 700u
+#define TOUCH_LIGHT 1010u
 #define TOUCH_CURVE 70.0f
 
 static uint8_t touch_live;
@@ -31,10 +35,12 @@ static void touch_config(void)
     sn_cfg.d_curve = (uint16_t)(TOUCH_CURVE * fm_exp2f((float)touch_c * 0.2f) + 0.5f);
     sn_cfg.d_ceil = TOUCH_LIGHT;
     sn_cfg.d_floor = TOUCH_FIRM;
+    sn_cfg.d_firm_lo = TOUCH_FIRM_LO;
+    sn_cfg.d_firm_hi = TOUCH_FIRM_HI;
     sn_cfg.d_at_range = 64;
     sn_cfg.t_lo = 0;                     /* the top row's probe: */
-    sn_cfg.t_hi = 43;                    /* firm presses pile up at 43..45 */
-    sn_cfg.t_curve = 240;
+    sn_cfg.t_hi = 43;                    /* the probe tops out at 43..45 */
+    sn_cfg.t_curve = 135;
     sn_cfg.learn = 0;
 }
 
@@ -89,6 +95,39 @@ int touch_take(touch_ev_t *e)
 static float p_base[NKEYS], p_s[NKEYS];
 static uint32_t p_t0[NKEYS], p_t;
 static uint8_t p_on[NKEYS], p_val[NKEYS];
+/* the top row's pressure: its keys have no converter, only the probe through the LED line (sense.c), whose rise above
+ * the open reading grows as the key is pressed harder, up to where the weak driver saturates (t_hi). Counted from
+ * where the key rests after landing (its lowest rise in the first P_SETTLE ms, then creeping after it, and down at
+ * once when the key is eased), over what is left up to t_hi; PP_DEAD counts are noise. Smoothed as the others. A
+ * key that lands at the top of the probe's range has no room left: no pressure */
+#define PP_DEAD 2.0f                     /* probe counts */
+static void touch_probe_pressure(uint32_t i, uint32_t now, float sens)
+{
+    const sense_probe_t *pr = i < SN_NKEYS ? &sn_probe[i] : 0;
+    float rel, top, x;
+    if (!pr || !pr->down || pr->n < 2u) {
+        p_on[i] = 0;
+        p_s[i] = 0.0f;
+        p_val[i] = 0;
+        return;
+    }
+    rel = (float)(pr->v > pr->base ? (uint32_t)(pr->v - pr->base) : 0u);
+    top = (float)(sn_cfg.t_hi > sn_cfg.t_lo ? sn_cfg.t_hi : sn_cfg.t_lo + 1u);
+    if (!p_on[i]) {
+        p_on[i] = 1;
+        p_base[i] = rel;
+        p_t0[i] = now;
+    }
+    if (rel < p_base[i])
+        p_base[i] = rel;                                       /* eased off: that is the rest now */
+    else
+        p_base[i] += (rel - p_base[i]) * (now - p_t0[i] < P_SETTLE ? 0.25f : 0.0008f);
+    x = top - p_base[i] > PP_DEAD ? (rel - p_base[i] - PP_DEAD) / ((top - p_base[i] - PP_DEAD) * (0.4f + 0.6f * (1.0f - (sens - 0.5f) / 0.9f)))
+                                  : 0.0f;
+    x = fm_clampf(x, 0.0f, 1.0f);
+    p_s[i] += (x - p_s[i]) * 0.17f;
+    p_val[i] = (uint8_t)(p_s[i] * 127.0f + 0.5f);
+}
 void touch_update(void)
 {
     uint32_t i, now = plat_ms();
@@ -98,7 +137,11 @@ void touch_update(void)
     p_t = now;
     for (i = 0; i < NKEYS; i++) {
         float d, lean, x;
-        if (!sense_is_analog(i) || sn_key[i].st != SN_DOWN || !sn_key[i].dn) {
+        if (!sense_is_analog(i)) {       /* the top row (keys 20..26): no converter, the probe's rise is its pressure */
+            touch_probe_pressure(i, now, sens);
+            continue;
+        }
+        if (sn_key[i].st != SN_DOWN || !sn_key[i].dn) {
             p_on[i] = 0;
             p_s[i] = 0.0f;
             p_val[i] = 0;
@@ -136,20 +179,64 @@ void touch_poll(void)
     }
     touch_update();
 }
+/* the top row's presses wait for the probe: a key the scan sees down is held back until the probe has read it pressed
+ * once (that reading is its velocity: before it, the note went out at the fallback, 100), or PR_WAIT ms have passed
+ * (then at the fallback). The probe reads the row every third frame: ~3.3 ms at most. A key let go while still held
+ * back plays on its release, down for as long as it was held back (one call could fall between two audio blocks) */
+#define PR_READS 1u
+#define PR_WAIT 15u
+static uint32_t pr_seen, pr_out;         /* (keys the scan sees down; those let through) */
+static uint32_t pr_t[NKEYS];
+static uint32_t pr_tap, pr_up[NKEYS];    /* (keys let go while held back, playing now; when each goes up) */
 uint32_t touch_keys(void)
 {
-    uint32_t k = plat_keys(), mask = 0, i;
+    uint32_t k = plat_keys(), mask = 0, i, now = plat_ms();
     if (!touch_live)
         return k;
-    for (i = 0; i < NKEYS; i++)
-        mask |= (uint32_t)sense_is_analog(i) << i;
-    return (k & ~mask) | touch_held | plat_remote_keys();   /* (remote keys: as pressed, no reading) */
+    for (i = 0; i < NKEYS; i++) {
+        uint32_t b = 1u << i;
+        if (sense_is_analog(i)) {
+            mask |= b;
+            continue;
+        }
+        if (!(k & b)) {
+            if ((pr_seen & b) && !(pr_out & b)) {
+                pr_tap |= b;
+                pr_up[i] = now + (now - pr_t[i]);
+            } else if ((pr_tap & b) && (int32_t)(now - pr_up[i]) >= 0) {
+                pr_tap &= ~b;
+            }
+            pr_seen &= ~b;
+            pr_out &= ~b;
+            continue;
+        }
+        if (!(pr_seen & b)) {
+            pr_seen |= b;
+            pr_t[i] = now;
+            touch_v[i] = 0;              /* (no reading of this press yet: touch_vel's fallback, not the last press's) */
+            if (pr_tap & b) {            /* (pressed again while its tap plays: up for this call, then a new press) */
+                pr_tap &= ~b;
+                mask |= b;
+                continue;
+            }
+        }
+        if (!(pr_out & b)) {
+            uint8_t v = sense_probe_velocity(i);
+            if (v)
+                touch_v[i] = v;          /* (kept: the probe forgets it when the key opens) */
+        }
+        if (!(pr_out & b) && ((i < SN_NKEYS && sn_probe[i].down && sn_probe[i].n >= PR_READS) || now - pr_t[i] >= PR_WAIT))
+            pr_out |= b;
+        if (!(pr_out & b))
+            mask |= b;                   /* (not yet: as up this frame) */
+    }
+    return (k & ~mask) | pr_tap | touch_held | plat_remote_keys();   /* (remote keys: as pressed, no reading) */
 }
 uint8_t touch_vel(uint32_t key)
 {
     if (key >= NKEYS)
         return 0;
-    if (!sense_is_analog(key) && touch_live) {
+    if (!sense_is_analog(key) && touch_live && !(pr_out >> key & 1u)) {   /* (let through: its velocity is settled) */
         uint8_t v = sense_probe_velocity(key);
         if (v)
             touch_v[key] = v;
@@ -158,11 +245,107 @@ uint8_t touch_vel(uint32_t key)
 }
 uint8_t touch_vel_contact(uint32_t key) { return touch_live ? sense_probe_velocity(key) : 0; }
 
+/* ---- key light compensation (KEY READ: COMPENSATE; off by default, touch_key_read). A lit LED pulls up the readings
+ * of the keys in its column, so a held key is read with its column dark, dimming that column's lights. Compensated,
+ * the column stays lit and the pull is subtracted: learned per reading type (pulled, driven) and LED count (1..4) from an occasional dark reading.
+ * A press's velocity and its release are still read dark. Integer only: this runs in the scan's interrupt. */
+#define KL_EVERY 8u                      /* one dark reading in 8 while held; a power of 2 */
+static uint8_t kl_comp;
+static int32_t kl_off[2][5];             /* learned pull, [type][LEDs lit], x16 */
+static int32_t kl_estq[2][5];            /* pull to subtract, learned or estimated, x16 */
+static uint8_t kl_known[2][5], kl_any[2];
+static uint16_t kl_ref[NKEYS][2];
+static uint32_t kl_ref_t[NKEYS][2];
+static uint8_t kl_n[NKEYS][2];
+static uint32_t kl_reads[NKEYS], kl_darks[NKEYS];
+static volatile touch_kl_t kl_view;
+void touch_key_read(int compensate) { kl_comp = (uint8_t)(compensate != 0); }
+int touch_key_read_mode(void) { return kl_comp; }
+static void kl_fill(uint32_t ty)         /* unlearned counts: the average per-LED pull of the learned ones */
+{
+    int32_t per = 0, m = 0;
+    uint32_t j;
+    for (j = 1; j < 5u; j++)
+        if (kl_known[ty][j]) {
+            per += kl_off[ty][j] / (int32_t)j;
+            m++;
+        }
+    for (j = 1; j < 5u; j++)
+        kl_estq[ty][j] = kl_known[ty][j] ? kl_off[ty][j] : m ? per / m * (int32_t)j : 0;
+    kl_any[ty] = m != 0;
+}
+void touch_kl_view(touch_kl_t *o) { *o = kl_view; }
+#ifdef PLAT_HOST
+static uint32_t h_cost[NKEYS], h_reads[NKEYS];
+#endif
+uint32_t touch_kl_dark_pm(uint32_t key)   /* held readings taken dark, per mille, since last asked */
+{
+    uint32_t r;
+    if (key >= NKEYS)
+        return 0;
+#ifdef PLAT_HOST
+    r = h_reads[key] ? h_cost[key] * 1000u / h_reads[key] : 0u;
+    h_reads[key] = h_cost[key] = 0;
+#else
+    r = kl_reads[key] ? kl_darks[key] * 1000u / kl_reads[key] : 0u;
+#endif
+    kl_reads[key] = kl_darks[key] = 0;
+    return r;
+}
+
 /* ---- the scan's readings, by key (from its interrupt) */
-void app_key_sample(uint32_t key, uint32_t v, uint32_t ticks, int driven) { sense_sample(key, v, ticks, driven); }
+void app_key_sample_lit(uint32_t key, uint32_t v, uint32_t ticks, int driven, uint32_t nlit)
+{
+    uint32_t ty = driven ? 1u : 0u, raw = v;
+    if (key < NKEYS && kl_comp && sn_key[key].st == SN_DOWN) {
+        if (!nlit) {                     /* dark: the reference */
+            kl_ref[key][ty] = (uint16_t)v;
+            kl_ref_t[key][ty] = ticks | 1u;
+        } else {
+            uint32_t n = nlit < 5u ? nlit : 4u;
+            if (kl_ref_t[key][ty] && ticks - kl_ref_t[key][ty] < 40u * sn_cfg.ticks_per_ms) {
+                int32_t d = ((int32_t)v - (int32_t)kl_ref[key][ty]) * 16;
+                kl_off[ty][n] += (d - kl_off[ty][n]) * (kl_known[ty][n] < 8u ? 5 : 1) / 16;
+                if (kl_known[ty][n] < 255u)
+                    kl_known[ty][n]++;
+                kl_fill(ty);
+            }
+            {
+                int32_t c = ((int32_t)v * 16 - kl_estq[ty][n] + 8) >> 4;
+                v = c < 0 ? 0u : c > 1023 ? 1023u : (uint32_t)c;
+            }
+        }
+    }
+    if (key < NKEYS && sn_key[key].st == SN_DOWN) {
+        kl_view.key = (uint8_t)key, kl_view.nlit = (uint8_t)nlit, kl_view.driven = (uint8_t)ty;
+        kl_view.dark = (uint8_t)!nlit, kl_view.raw = (uint16_t)raw, kl_view.corr = (uint16_t)v;
+        kl_view.off = (int16_t)(nlit && kl_comp ? kl_estq[ty][nlit < 5u ? nlit : 4u] / 16 : 0);
+    }
+    sense_sample(key, v, ticks, driven);
+}
+void app_key_sample(uint32_t key, uint32_t v, uint32_t ticks, int driven) { app_key_sample_lit(key, v, ticks, driven, 0); }
 int app_key_drive(uint32_t key) { return sense_want_drive(key); }
 void app_key_probe(uint32_t key, uint32_t v, uint32_t pressed) { sense_probe(key, v, pressed); }
-int app_key_led_ok(uint32_t key) { return key >= NKEYS || sn_key[key].st == SN_OPEN; }   /* open: its column may light */
+int app_key_led_ok(uint32_t key)         /* 1: its column may stay lit while it is read */
+{
+    const sense_key_t *k;
+    int ok;
+    if (key >= NKEYS)
+        return 1;
+    k = &sn_key[key];
+    if (k->st == SN_OPEN)
+        return 1;
+    if (!kl_comp || k->st != SN_DOWN)    /* BLANK, or the press landing or lifting */
+        ok = 0;
+    else
+    {
+        uint32_t ty = k->dnext ? 1u : 0u;
+        ok = (++kl_n[key][ty] & (kl_any[ty] ? KL_EVERY - 1u : 1u)) != 0u;
+    }
+    kl_reads[key]++;
+    kl_darks[key] += !ok;
+    return ok;
+}
 
 #ifdef PLAT_HOST
 /* ---- the host simulator: what the sensing would read from the FM-1 (CTL-1's and MONK-1's emulators): a
@@ -185,24 +368,60 @@ static uint16_t touch_land_for(uint32_t k, uint32_t v)   /* sense_velocity_d, in
     return (uint16_t)(SN_DBASE + (uint32_t)(r0 * fm_powf(r1 / r0, t) + 0.5f));
 }
 
+/* the host's model of the LEDs' pull, and each key's and button's column (fm1_input.h FM1_KEYMAP) */
+#define H_LIFT_PULLED 40u
+#define H_LIFT_DRIVEN 22u
+static const uint8_t H_KCOL[27] = {3, 2, 5, 4, 7, 6, 8, 9, 10, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0, 1, 2, 3, 4, 6, 5};
+static const uint8_t H_BCOL[NB] = {6, 4, 2, 0, 9, 8, 7, 5, 3, 1, 10, 7, 0, 1};
+static uint32_t h_lit_in(uint32_t k)     /* LEDs lit in key k's column */
+{
+    uint32_t i, n = 0, c = H_KCOL[k % 27u];
+    for (i = 0; i < NB; i++)
+        n += (lit_btn >> i & 1u) && H_BCOL[i] == c;
+    for (i = 0; i < 27u; i++)
+        n += (lit_keys >> i & 1u) && H_KCOL[i] == c;
+    return n > 4u ? 4u : n;
+}
+static void h_sample(uint32_t k, uint32_t v, uint32_t t, int driven)
+{
+    int ok = app_key_led_ok(k);
+    uint32_t n = ok ? h_lit_in(k) : 0u;
+    if (sn_key[k].st != SN_OPEN) {
+        h_reads[k]++;
+        h_cost[k] += !ok && h_lit_in(k);
+    }
+    v += n * (driven ? H_LIFT_DRIVEN : H_LIFT_PULLED);
+    app_key_sample_lit(k, v > 1023u ? 1023u : v, t, driven, n);
+}
 void app_host_tick(void)                 /* every 2 ms: each sensed key's samples */
 {
     uint32_t k, now = plat_ms();
     if (now & 1u)
         return;
     for (k = 0; k < NKEYS; k++) {
-        if (!sense_is_analog(k))
+        if (!sense_is_analog(k)) {       /* the top row: the probe, held at its landing rise, then up by the pressure */
+            if (h_vel[k] && k < SN_NKEYS) {
+                float rel = (float)h_land[k], top = (float)(sn_cfg.t_hi > sn_cfg.t_lo ? sn_cfg.t_hi : sn_cfg.t_lo + 1u);
+                float sens = 0.5f + (float)touch_s * 0.09f;
+                if (!h_t0[k])
+                    h_t0[k] = now;
+                if (now - h_t0[k] > P_SETTLE + 20u && p_on[k] && h_press[k] > 0.0f && top - p_base[k] > PP_DEAD)
+                    rel = p_base[k] + PP_DEAD + h_press[k] * (top - p_base[k] - PP_DEAD)
+                                                * (0.4f + 0.6f * (1.0f - (sens - 0.5f) / 0.9f));
+                sense_probe(k, 100u + (uint32_t)(rel + 0.5f), 1);
+            }
             continue;
+        }
         if (!h_vel[k]) {
             if (sn_key[k].st != SN_OPEN)
-                sense_sample(k, 1023u, now * 24000u, 0);
+                h_sample(k, 1023u, now * 24000u, 0);
             continue;
         }
         if (sn_key[k].st == SN_OPEN) {
             h_land[k] = touch_land_for(k, h_vel[k]);
             h_t0[k] = 0;
         }
-        sense_sample(k, TOUCH_PULL_DOWN, now * 24000u, 0);
+        h_sample(k, TOUCH_PULL_DOWN, now * 24000u, 0);
         if (sense_want_drive(k)) {
             uint32_t d = h_land[k];
             if (sn_key[k].st == SN_DOWN && !h_t0[k])
@@ -212,7 +431,7 @@ void app_host_tick(void)                 /* every 2 ms: each sensed key's sample
                 float r = p_base[k] / fm_exp2f(lean);
                 d = SN_DBASE + (uint32_t)(r > 2.0f ? r : 2.0f);
             }
-            sense_sample(k, d, now * 24000u, 1);
+            h_sample(k, d, now * 24000u, 1);
         }
     }
 }
@@ -230,9 +449,14 @@ void app_host_key(uint32_t k, uint32_t vel, uint32_t press)
         uint32_t lo = sn_cfg.t_lo, hi = sn_cfg.t_hi > lo ? sn_cfg.t_hi : lo + 1u, i;
         float c = (float)(sn_cfg.t_curve ? sn_cfg.t_curve : sn_cfg.d_curve ? sn_cfg.d_curve : 1u) * 0.01f;
         float x = fm_powf(((float)h_vel[k] - 1.0f) / 126.0f, 1.0f / c);
-        for (i = 0; i < 8u; i++)
-            sense_probe(k, 100u, 0);
-        sense_probe(k, 100u + lo + (uint32_t)((float)(hi - lo) * x + 0.5f), 1);
+        if (!sn_probe[k].down) {         /* (a new press: the open readings before it, its landing; a pressure
+                                          * change while held keeps the landing) */
+            for (i = 0; i < 8u; i++)
+                sense_probe(k, 100u, 0);
+            h_land[k] = (uint16_t)(lo + (uint32_t)((float)(hi - lo) * x + 0.5f));
+            h_t0[k] = 0;
+            sense_probe(k, 100u + h_land[k], 1);
+        }
     } else {
         sense_probe(k, 100u, 0);
     }

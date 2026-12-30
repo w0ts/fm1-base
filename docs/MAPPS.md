@@ -1,6 +1,6 @@
 # Opening an m-app from a firmware
 
-A firmware can open an [m-app](https://github.com/jvitkauskas/m-apps) from the m-card, such as the sampler, and get an
+A firmware can open an [m-app](https://github.com/tidelands/m-apps) from the m-card, such as the sampler, and get an
 answer back. Set `mapps = true` in `fm1.toml` (it needs `sd = true`) and use `lib/mapp.h`.
 
 ```c

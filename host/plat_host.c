@@ -1626,6 +1626,8 @@ int plat_host_read(uint32_t addr, uint8_t *dst, uint32_t n) { (void)addr, (void)
 void plat_host_patience(uint32_t try_ms, uint32_t total_ms) { (void)try_ms, (void)total_ms; }
 static int uac_full;                            /* plat_usb_audio_full: the render at full level, MASTER after it */
 void plat_usb_audio_full(int on) { uac_full = on != 0; }
+static int uac_two;                             /* plat_usb_audio_stereo */
+void plat_usb_audio_stereo(int on) { uac_two = on != 0; }
 /* USB audio (the script's usb_rec, usb_play): what a computer records from the FM-1 and plays through it, as files */
 #ifndef FM1B_UAC
 #define FM1B_UAC 1                                  /* (device/unity.c's defaults; tools/build.py passes fm1.toml's) */
@@ -3464,6 +3466,8 @@ static int expect(const char *what, const char *val)
         got = (int)usb_play_q12;
     else if (!strcmp(what, "usb_audio_full"))       /* plat_usb_audio_full: 1 full, 0 at MASTER */
         got = uac_full;
+    else if (!strcmp(what, "usb_audio_stereo"))     /* plat_usb_audio_stereo: 1 a plain stereo input */
+        got = uac_two;
     else if (!strcmp(what, "midi_out"))
         got = (int)midi_out_count;
     else if (!strcmp(what, "midi_in_from"))         /* plat_midi_in_from: 1 USB, 2 BLE, 8 BLE-DEV, 0 TRS */

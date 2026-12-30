@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* UPKR -9 -p 2, the byte stream with two literal contexts (even and odd positions).
- * After Dennis Ranke's public-domain upkr/c_unpacker. Like jvitkauskas/m-bootloader,
+ * After Dennis Ranke's public-domain upkr/c_unpacker. Like tidelands/m-bootloader,
  * check the decoded bytes with CRC16. No call filter here. Boot runs from XIP before
  * .ram_text or .data is ready, so use only the stack and the caller's scratch. */
 #ifndef FM1B_BOOT_UPKR_H

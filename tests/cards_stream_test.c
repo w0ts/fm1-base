@@ -772,7 +772,7 @@ static void checks(void)
             CHECK(checked > 18000);
         }
     }
-    /* fragments: two files written in turns are in pieces; few pieces play, too many are refused */
+    /* fragments: two files written in turns are in pieces; few pieces play, too many are packed first */
     {
         static int16_t ra[300000], rb[300000];
         uint32_t sz, sz2;
@@ -789,7 +789,32 @@ static void checks(void)
         main_loop(CS_BOUNCE, 100, 60, 0, 0);
         CHECK(v->checked == 100000 && v->wrong == 0 && v->st.dry == 0);
         CHECK(write_two("FRAGC.WAV", a, "FRAGD.WAV", b, sz, 4096) == 0);
-        CHECK(open_src("FRAGC.WAV", 0, 441) == CS_E_FRAG);
+        /* in more pieces than a stream follows: opened, and its packed copy, in one piece, has the same frames */
+        static uint32_t pwork[640];
+        static uint8_t pa[512], pc[512];
+        FIL fa, fc;
+        UINT na = 1, nc;
+        CHECK(open_src("FRAGC.WAV", 0, 441) == 0 && s->nrun == CS_RUNS);
+        CHECK(cs_pack("FRAGC.WAV", "FRAGC.CSP", CSP_DD4, (uint8_t *)pwork) == 0);
+        CHECK(cs_pack("FRAGA.WAV", "FRAGA.CSP", CSP_DD4, (uint8_t *)pwork) == 0);
+        CHECK(open_src("FRAGC.CSP", 0, 441) == 0 && s->nrun == 1 && s->frames == 100000);
+        CHECK(f_open(&fa, "FRAGA.CSP", FA_READ) == FR_OK && f_open(&fc, "FRAGC.CSP", FA_READ) == FR_OK);
+        CHECK(f_size(&fa) == f_size(&fc));
+        while (na) {
+            CHECK(f_read(&fa, pa, 512, &na) == FR_OK && f_read(&fc, pc, 512, &nc) == FR_OK);
+            CHECK(na == nc && !memcmp(pa, pc, na));
+        }
+        /* a packed file in as many pieces isn't packed again: refused */
+        {
+            const uint32_t psz = (uint32_t)f_size(&fa);
+            uint8_t *p = malloc(psz);
+            CHECK(p && f_lseek(&fa, 0) == FR_OK && f_read(&fa, p, psz, &na) == FR_OK && na == psz);
+            CHECK(write_two("FRAGE.CSP", p, "FRAGF.CSP", p, psz, 2048) == 0);
+            CHECK(open_src("FRAGE.CSP", 0, 441) == CS_E_FRAG);
+            free(p);
+        }
+        f_close(&fa);
+        f_close(&fc);
         free(a);
         free(b);
     }

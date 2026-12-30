@@ -31,6 +31,10 @@
 #define BA_LOCK_SPINS 4096u                         /* the first core's wait for the lock at most, in turns (the other holds
                                                     * it for a few instructions: far past that, it has stopped) */
 #endif
+#ifndef BA_LOST                                     /* the feed waits for a frame since BA_NOW() gave t0: 1 the second core is */
+#define BA_NOW() 0u                                 /* given up and held (fm1.toml cpu2_fallback), its frame never comes */
+#define BA_LOST(t0) ((void)(t0), 0)
+#endif
 #ifndef BA_ENCODE
 #define BA_ENCODE(pcm, out) bt_sbc_encode(&ba_sbc, (pcm), (out))
 #endif
@@ -90,11 +94,15 @@ static uint32_t ba_keep_cnt(uint32_t n)            /* a count read from the shar
 static int ba_keep_one(void)                       /* the next kept frame encoded (a job: either core; or the feed): 1; 0 when
                                                     * none is left, one is in flight or the lock was given up (nothing done) */
 {
-    uint32_t c = BA_CORE() & 1u, k = 0, d;
+    uint32_t c = BA_CORE() & 1u, k = 0, b, d;
     if (!ba_keep_lock(c))
         return 0;
+    b = ba_keep_busy.v;                            /* (before the count: the other core sets done, then clears busy, outside
+                                                    * the lock. The count first, and a frame that ended between the two
+                                                    * reads was taken again: a click, in some starts many a second) */
+    BA_SYNC();
     d = ba_keep_done.v;
-    if (!ba_keep_busy.v && d < ba_keep_cnt(ba_keep_n)) {   /* (the index bound: d < BA_KEEP) */
+    if (!b && d < ba_keep_cnt(ba_keep_n)) {        /* (the index bound: d < BA_KEEP) */
         ba_keep_busy.v = 1u;
         k = d + 1u;
     }
@@ -116,13 +124,25 @@ static uint32_t ba_keep_pending(void)              /* kept frames not yet taken:
     return n > d + b ? n - d - b : 0u;
 }
 
+static void ba_keep_lost(void)                     /* the second core held for good: the claim and the lock it may have had
+                                                    * let go, its frame encoded again (the encoder's state may be a frame
+                                                    * ahead, once) */
+{
+    ba_keep_busy.v = 0u;
+    ba_keep_flag[1].v = 0u;
+    ba_keep_turn.v = 0u;
+    BA_SYNC();
+}
+
 static void ba_sbc_out(const uint8_t *frame, uint32_t slen);
 static void ba_keep_flush(void)                    /* every kept frame encoded (the rest here) and sent, in order */
 {
-    uint32_t k, n = ba_keep_cnt(ba_keep_n);
+    uint32_t k, n = ba_keep_cnt(ba_keep_n), t0 = BA_NOW();
     while (ba_keep_done.v < n)                     /* (one in flight on the other core: waited for, its frame is next) */
         if (ba_keep_one())
             ba_feed_enc++;
+        else if (BA_LOST(t0))
+            ba_keep_lost();
     for (k = 0; k < n; k++)
         ba_sbc_out(ba_keep_frm[k], ba_keep_len[k]);
     ba_keep_n = 0;

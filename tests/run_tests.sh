@@ -52,6 +52,9 @@ for hz in 10000 5000 2000 1000; do
         $OUT/input_rate_test_$hz && $CC -O2 -w -Ibsp/chip -Ibsp/boards/fm1 -DFM1_INPUT_HZ=$hz \
         -o $OUT/encoder_test_$hz tests/encoder_test.c && $OUT/encoder_test_$hz"
 done
+# velocity from the keys (lib/touch.c), from presses recorded on an FM-1: soft, normal and hard apart, on both halves
+run touch sh -c "$CC -std=c11 -O1 -Wall -Wextra -Werror -Wno-unused-function -Ilib -Iinclude -Itests \
+    -o $OUT/touch_test tests/touch_test.c && $OUT/touch_test"
 # the battery's slow average (device/batt_filter.h): exact on a constant reading, follows small steps (the old / 16 stopped
 # up to 15 counts away)
 run batt-filter sh -c "$CC -std=c11 -O2 -Wall -Wextra -Werror -Idevice -o $OUT/batt_filter_test tests/batt_filter_test.c && $OUT/batt_filter_test"
@@ -230,7 +233,7 @@ run romref "$PY" tests/romref_test.py
 run cpu2-stack "$PY" tests/cpu2_stack_test.py
 # the build's note on 64-bit multiplies beside loads (tools/build.py mul64_near_loads): what counts as the product used
 run mul64-note "$PY" tests/mul64_note_test.py
-# fm1.toml bt_audio_jobs (tools/build.py bta_jobs_flags): needs cpu2, refused with cpu2_fallback
+# fm1.toml bt_audio_jobs (tools/build.py bta_jobs_flags): needs cpu2, goes with cpu2_fallback
 run bta-jobs-flags "$PY" tests/bta_jobs_flags_test.py
 # app.h APP_RES_BASE against the app area's end (tools/build.py res_base): a region inside the app area stops the build
 run res-base "$PY" tests/res_base_test.py

@@ -666,15 +666,22 @@ static void test_remote(void)
     CHECK(remote(++q, 4, 4097 & 255, 4097 >> 8) == 0, "remote: MASTER 4097 taken");
     CHECK(remote(++q, 1, NB, 1) == 0 && remote(++q, 2, NKEYS, 1) == 0 && remote(++q, 3, 7, 1) == 0 &&
           remote(++q, 9, 0, 0) == 0, "remote: a bad request taken");
+    CHECK(remote(++q, 7, 1, 0) == 1 && mirror_muted(), "remote: mute refused");
+    CHECK(remote(++q, 7, 0, 0) == 1 && !mirror_muted(), "remote: unmute refused");
+    CHECK(remote(++q, 7, 2, 0) == 0 && !mirror_muted(), "remote: mute 2 taken");
+    remote(++q, 7, 1, 0);
     CHECK(remote(++q, 0, 0, 0) == 1 && !mirror_in_buttons() && !mirror_in_keys(), "remote: let go: still held");
+    CHECK(!mirror_muted(), "remote: let go: still muted");
     /* the input reports show the host's hands (as plat_buttons adds them: the platform's own here) */
     remote(++q, 1, B_PLAY, 1);
     remote(++q, 4, 1000 & 255, 1000 >> 8);
     btn = mirror_in_buttons();                        /* (this test's plat_buttons is the panel's alone) */
     /* mirroring off: everything let go */
     remote(++q, 2, 3, 1);
+    remote(++q, 7, 1, 0);
     mirror_cmd(0);
     CHECK(!mirror_in_buttons() && !mirror_in_keys() && mirror_in_master(master) == master, "remote: off: still held");
+    CHECK(!mirror_muted(), "remote: off: still muted");
     CHECK(remote(++q, 1, B_HOME, 1) == 0, "remote: off: a press taken");
     on();
     CHECK(!mirror_in_buttons(), "remote: on again: held from before");

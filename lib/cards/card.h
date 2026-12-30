@@ -9,7 +9,7 @@ enum { CS_E_IO = -1,                     /* the card or the file system failed *
        CS_E_FMT = -2,                    /* not a WAV (RIFF ... WAVE), or its chunks don't hold together */
        CS_E_CODEC = -3,                  /* a WAV this doesn't play (ADPCM, A-law, 12-bit ...) */
        CS_E_CH = -4,                     /* more than two channels */
-       CS_E_FRAG = -5,                   /* in more than CS_RUNS pieces on the card */
+       CS_E_FRAG = -5,                   /* a packed file in more than CS_RUNS pieces on the card */
        CS_E_EMPTY = -6,                  /* no frames */
        CS_E_PACK = -7 };                 /* the packed copy could not be written (the card full or read-only) */
 void cs_bounce(uint8_t *b, uint32_t n);   /* (card.c: a bigger buffer for the pump's reads, the app's; 0: its own) */

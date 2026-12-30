@@ -446,7 +446,7 @@ the BT block, 31 to BR/EDR, 13 to the BLE baseband). Writes were classed by pert
 | 7 | **VCO bank scan** (`0x11934` / `0x11938` / `0x1193C`, `0x11968` start, `0x11978` strobed 8-9 times, comparator in `0x11978` bits 17 / 18) | **live, every boot** | our own bisection (BLE-STACK.md §8.1); also patches LUT word 1 |
 | 8 | post-scan analog set-up | **VM 187** + constant | captured + the 187 fields |
 | 9 | PA trims `0x11924` / `0x11928` / `0x1192C` | **VM 107** | §14.5 |
-| 10 | **BBP second phase**: the four window tables again, the 187 window entries, a window-D read-modify-write block with 539 read-backs | tables constant; the RMW block live | reload captured; RMW block left out (3,537 transactions) |
+| 10 | **BBP second phase**: the four window tables again, the 187 window entries, a window-D read-modify-write block with 539 read-backs | tables constant; the RMW block constant too (`rapp_init`, Wi-Fi only: RF-CALIBRATION.md §7) | reload captured; RMW block left out (3,537 transactions) |
 | 11 | **RF-die LUT** (2 x 256 words) | constant base + patches: VM 107 to entries `0xE0-0xFF` of both words; VCO scan to word-1 entries `0x00-0x7F`; VM 187 bytes 48-63 to words in `0x80-0xDF` | captured base, patches as captured (the emulator's) |
 | 12 | around the LUT load (`0x11950` x 32, `0x11924`, `0x1405C` ...) | constant but `0x11924` | captured |
 | 13 | VM 108 to window-D entries | **VM 108** | §16.4 |
@@ -454,8 +454,8 @@ the BT block, 31 to BR/EDR, 13 to the BLE baseband). Writes were classed by pert
 
 ### 16.2 What stays live (needs the real radio)
 - The VCO bank scan and the LUT word-1 entries it patches.
-- The window-D read-modify-writes (group 10): a 128-step measurement loop whose results are read back and written (DC / IQ
-  trimming [I]); entries `0x51`, `0x58`, `0x5C`, `0x5D`, `0x5E`, `0x61`, `0x62`.
+- Not live after all: the window-D read-modify-write block left out of group 10 is `rapp_init`, the Wi-Fi transmitter's
+  predistortion: constants only, entries `0x51`-`0x5E` (RF-CALIBRATION.md §7). The `0x61` / `0x62` trims are outside it.
 - The BT TX trims: `0x2FC10` bytes 0 and 1 = a read-back >> 1; byte 2 = the negated read-back; `0x2FC08` [9:0] and [19:10] = the
   read-back. In V15's boot 2 they do **not** come from the VM. Optimist keeps stock's first-written values.
 - Bit 14 of `0x11900` toggles with a periodic routine; not a trim.

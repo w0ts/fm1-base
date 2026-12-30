@@ -395,11 +395,12 @@ int32_t plat_bta_latency_us(void);     /* what the stream adds on the FM-1's sid
                                         * An app that follows a clock may play that much earlier (the device's own
                                         * buffer comes on top and is not known) */
 /* the stream's SBC encoding as the app's render jobs (an app with a second core; fm1.toml bt_audio_jobs = true: FM1B_BTA_JOBS,
- * 1,280 B more of the pool, and not with cpu2_fallback; without it these do nothing). With keep on, the frames a render's output completes are kept and
+ * 1,280 B more of the pool; without it these do nothing). With keep on, the frames a render's output completes are kept and
  * not encoded at the feed; the next render encodes them, one a plat_bta_job call (either core, from the render: not the
  * main loop), and the next feed sends them (one half later, the same bytes). One frame is encoded at a time: a call that
  * finds one being encoded by the other core, or none left, does nothing. Those the render did not encode, the feed
- * encodes as before. Without Bluetooth audio: 0, nothing */
+ * encodes as before, and with cpu2_fallback also the one a second core given up was at. Without Bluetooth audio: 0,
+ * nothing */
 int plat_bta_job_pending(void);        /* kept frames not yet taken by a job (the one being encoded is not counted) */
 void plat_bta_job(void);               /* the next one encoded (nothing when one is being encoded, or none is left) */
 void plat_bta_job_keep(int on);        /* the render takes them (1) or not (0: encoded at the feed, as before) */
@@ -843,6 +844,12 @@ void plat_host_patience(uint32_t try_ms, uint32_t total_ms);   /* each try's wai
 /* USB audio full (FM1B_UAC): 1, the USB audio input at full level (the app's render at gain 4096), MASTER for the
  * speaker and headphones only; 0, both at MASTER (the default) */
 void plat_usb_audio_full(int on);
+/* USB audio with the app's own channels (fm1.toml usb_audio_channels) and usb_audio_stereo = true: on, the FM-1 presents
+ * itself as a plain stereo input, the master alone at 44.1 or 48 kHz as the host asks (for the hosts that take no other:
+ * phones); off (the default), with all its channels at 44.1. A change while a computer is connected takes the FM-1 off
+ * USB and back within a second, MIDI too. In app_init for the first time, then the main loop, as often as you like;
+ * ignored while the FM-1 is a disk or a USB host. plat_usb_ch gives NULL while on. Without the key, nothing */
+void plat_usb_audio_stereo(int on);
 /* USB audio output as the app's input (an app with #define APP_USB_ROUTE in app.h; usb_audio_out): on, the computer's
  * audio is the app's to use (a synth's external input: through its filter and amplifier) and no longer plays after it;
  * off (the default), it plays at MASTER and plat_usb_play_gain after the app's render. Read once a render: a change
@@ -1043,7 +1050,7 @@ int plat_disk_poll(void);                              /* main loop: serve the c
 uint32_t plat_disk_idle_ms(void);                      /* since the computer's last command */
 
 /* A microSD card (fm1.toml sd = true: FM1B_SD; device/sd.c on felucca-bsp's fm1_sd_hw.h, the file system lib/sd_fs.c):
- * the m-card board on the FM-1 (github.com/jvitkauskas/m-card), on the LCD's SPI1. SDSC, SDHC and SDXC cards; FAT12,
+ * the m-card board on the FM-1 (github.com/tidelands/m-card), on the LCD's SPI1. SDSC, SDHC and SDXC cards; FAT12,
  * FAT16 and FAT32 through FatFs (lib/fatfs, ChaN's: "ff.h", f_open, f_read, ... on the drive ""), mounted by
  * plat_sd_start. Main loop only (from app_ui_init on: the screen set up), as the screen it shares the bus with: every
  * call blocks until it's done (a sector at
@@ -1253,7 +1260,8 @@ int app_stats_quiet(void);
  *   APP_KEY_SENSE   void app_key_sample(uint32_t key, uint32_t v, uint32_t ticks, int driven) (rows PA7 / PA8),
  *                   int app_key_drive(uint32_t key) (read it driven), void app_key_probe(uint32_t key, uint32_t v,
  *                   uint32_t pressed) (the top row), int app_key_led_ok(uint32_t key) (0: its column dark when read);
- *                   from the scan's interrupt
+ *                   from the scan's interrupt. With APP_KEY_SENSE_LIT too (lib/touch.h), app_key_sample_lit is
+ *                   called instead of app_key_sample: the same, and uint32_t nlit, the LEDs lit in the key's column
  *   APP_SYSEX       int app_sysex(const uint8_t *p, uint32_t n)   a SysEx frame from USB the platform does not take
  *                   (p: the bytes between F0 and F7); 1 = the app's. Its answers: plat_sysex_send. Main loop
  *   APP_SYSEX_BYTE  void app_sysex_byte(uint8_t b)   every byte of a SysEx from USB, F0 and F7 too (realtime bytes

@@ -28,6 +28,9 @@
  *                       power-on of a blank FM-1, its flash never written while it lasts), a = 1 again: blank again,
  *                       a = 0 end: the user's own again. Mirroring off ends it too (and a reboot); without the hook,
  *                       refused
+ *                     op 7 mute (version 7): a = 1 the FM-1's own output (speaker and headphones) silent, a = 0 heard
+ *                       again; the USB audio input and Bluetooth audio keep the sound, at MASTER as before. Let go
+ *                       (op 0) and mirroring off unmute: a host gone never leaves the FM-1 silent
  *                   They go in at the plat_* calls (plat_buttons, plat_keys, plat_enc, plat_master: held = the panel's
  *                   OR the host's), the path the panel takes into the app; the input reports show them. Mirroring off
  *                   (asked, timed out, unplugged, another host): everything let go, a test session ended. Never in the
@@ -82,8 +85,9 @@
 #define MR_MIDI 0x55u                                 /* events mode: the MIDI that came in, 4-byte USB-MIDI packets */
 #define MR_SIG 0x56u                                  /* events mode: the app's state, a 32-bit signature */
 #define MR_STATE 0x57u                                /* events mode: the app's state, a chunk: offset u16, total u16, bytes */
-#define MR_VERSION 5u                                 /* 2: the remote (cmd 0x54); 3: its test session (op 5); 4: the dim
-                                                       * lights in the input report; 5: the events mode (op 3, 4) */
+#define MR_VERSION 7u                                 /* 2: the remote (cmd 0x54); 3: its test session (op 5); 4: the dim
+                                                       * lights in the input report; 5: the events mode (op 3, 4);
+                                                       * 7: mute (op 7); 6 is not used */
 #define MR_W 240u
 #define MR_H 240u
 #define MR_CAP 256u                                   /* a rect frame's pixel code, about (one row more at most) */
@@ -200,6 +204,7 @@ static struct {                                      /* the host's hands (cmd 0x
     uint32_t keys;                                    /* held: bit k */
     int8_t enc[7];                                    /* detents not taken yet (EN_*) */
     uint16_t master;                                  /* MASTER + 1; 0: the pot's */
+    volatile uint8_t mute;                            /* op 7: the FM-1's own output silent (main_fm1.c render_block) */
     uint8_t seq, res, have;                           /* the last request's seq and answer (have: one since on) */
     uint32_t ops;                                     /* requests done (tests) */
 } mr_in;
@@ -506,6 +511,7 @@ static void mr_in_letgo(void)
     mr_in.keys = 0;
     memset(mr_in.enc, 0, sizeof mr_in.enc);
     mr_in.master = 0;
+    mr_in.mute = 0;
 }
 static void mirror_off(void)
 {
@@ -531,6 +537,7 @@ static int32_t mirror_in_enc(int role)
     return n;
 }
 static uint32_t mirror_in_master(uint32_t pot) { return mirror_on && mr_in.master ? mr_in.master - 1u : pot; }
+static int mirror_muted(void) { return mirror_on && mr_in.mute; }   /* (audio interrupt) */
 
 /* a remote request (cmd 0x54, its 5 bytes): done, answered */
 static void mirror_remote(const uint8_t *b)
@@ -554,6 +561,8 @@ static void mirror_remote(const uint8_t *b)
                 mr_in.enc[a] = (int8_t)(n > 127 ? 127 : n < -127 ? -127 : n);
             } else if (op == 5 && a <= 1u)
                 ok = (uint32_t)mr_test((int)a);
+            else if (op == 7 && a <= 1u)
+                mr_in.mute = (uint8_t)a;
             else if (op == 4 && (a | v << 8) == 0xFFFFu)
                 mr_in.master = 0;
             else if (op == 4 && (a | v << 8) <= 4096u)

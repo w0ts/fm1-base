@@ -13,7 +13,7 @@ with the m-card board. On the host, the protocol and the file system run against
 
 ## The hardware
 
-**FM-1:** the [m-card](https://github.com/jvitkauskas/m-card) board. It plugs in between the LCD's flat cable and the
+**FM-1:** the [m-card](https://github.com/tidelands/m-card) board. It plugs in between the LCD's flat cable and the
 main board, so nothing is soldered to the FM-1. The card shares the LCD's SPI1:
 
 | Card | FM-1 | Through |

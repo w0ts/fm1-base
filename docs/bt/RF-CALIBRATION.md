@@ -358,8 +358,9 @@ RX DC patch and nothing else (PA bytes are constants).
 - **The window-D read-modify-write block** that the replay leaves out (HW §16.2, 3,537 transactions, "a 128-step loop") is
   `rapp_init` (`wf_cfr_init.c`): a 128-entry constant table written into a TX back-end RAM through D[`0x5C`]-[`0x5E`] (write
   pulses and address are read-modify-writes, hence the read-backs), plus threshold settings at D[`0x51`], [`0x58`]. No
-  measurement. It is the Wi-Fi transmitter's PA predistortion [M]; BLE does not use it (the FM-1 connects without it). Its
-  read-backs also include the quick start's `0x61` / `0x62` writes and `keep_tx_iq_set`'s reads.
+  measurement. It is the Wi-Fi transmitter's PA predistortion [M]; BLE does not use it (the FM-1 connects without it).
+  `rapp_init` is the whole block: 521 reads and 658 writes of window D in the library, three transactions each = 3,537. The
+  quick start's `0x61` / `0x62` writes and `keep_tx_iq_set`'s reads are outside it.
 - `cfr_int` (crest-factor reduction) and VM 108's gains: Wi-Fi transmitter only [M].
 - **Temperature retune**: every 3 s (`wl_temperature_drift_freq_trim`, when `wifi_temperature_drift_trim_on` = 1, the SDK
   default) the chip temperature ADC channel `0x3000F` × 90 is compared with the last retune's; after 8 samples, a change above

@@ -20,7 +20,8 @@
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 body { background: var(--ground); color: var(--ink); margin: 0; padding-inline: 16px; padding-block: 28px 48px;
        font: 400 16px/1.55 "Barlow", "Helvetica Neue", Arial, sans-serif; }
-main, body > header { max-width: 1040px; margin: 0 auto; }
+/* 1200 px wide, the panel shows the screen at its own 240 px; narrower (1040 at least) in a window too low for that */
+main, body > header { max-width: clamp(1040px, calc((100svh - 110px) * 1.5625), 1200px); margin: 0 auto; }
 header { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem 1.2rem; margin: 0 0 1rem; }
 h1 { font: 700 2rem/1.1 "Barlow Semi Condensed", "Barlow", sans-serif; margin: 0; }
 header p { margin: 0; color: var(--muted); }

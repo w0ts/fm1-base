@@ -18,7 +18,7 @@ my-firmware/
 
 ```sh
 git init my-firmware && cd my-firmware
-git submodule add https://github.com/charlesvestal/fm1-base base
+git submodule add https://github.com/tidelands/fm1-base base
 git submodule update --init --recursive
 cp -r base/template app          # then rename and replace its contents with the firmware's
 ```

@@ -51,15 +51,20 @@
  * settle on "your firm" and "your light", not the extremes. They start from the
  * level's default floor and LIGHTEST (d_ceil), and are kept at least SN_SPAN apart. Measured: keys
  * differ by ~120 at the firm end and ~250 at the light end, and the light end is where off-centre
- * presses live. sense_want_drive() tells the scan which sample
+ * presses live. With d_firm_lo and d_firm_hi set (lib/touch.c) that is off, and one firm end is shared by every key
+ * instead (sense_learn_firm): it follows the firmest 3 % of landings between those two readings, since how firmly
+ * people play, and which part of a key they hit, moves it by ~150 counts (547 in October's test, ~690 in free playing
+ * on the same FM-1, 2026-12-29). Bounded, so a long soft passage cannot turn soft notes loud. sense_want_drive() tells the scan which sample
  * to drive: the first after the touch, then every other one while the key is held.
  *
  * The top row (sense_probe, per key: the other rows can be probed too, to compare): PA6's keys have no converter; fm1_input.h's probe reads their
  * column's low level through the LED line PA10 with PA6 driven high. A pressed key lifts it, more
  * when pressed harder (or so the experiment asks). Each key keeps a baseline (the reading while
- * the digital scan sees it open, smoothed) and the peak above it since the press;
- * sense_probe_velocity() maps the peak: t_lo above the baseline = 1, t_hi = 127, the driven keys' curve
- * between. Measured (the probe's strength on PA6): any contact lifts it ~20, a light press ~27..36, a
+ * the digital scan sees it open, smoothed), the first reading above it after the press and the peak since;
+ * sense_probe_velocity() maps the first: t_lo above the baseline = 1, t_hi = 127, t_curve between. The first tells
+ * soft from hard, the peak does not: any press settles at 35..43 within ~10 ms (45 presses played soft, normal and
+ * hard, 2026-12-29: medians 20 / 29 / 40 at the first; a pair told apart 96 % of the time, 75 % by the highest of the
+ * first three). Measured (the probe's strength on PA6): any contact lifts it ~20, a light press ~27..36, a
  * firm one 43..45 (saturated); mapped from zero, the softest press was already ~50, and from 20..48 ~35.
  * No calibration on this row: the ends are fixed, each key only tracks its own open baseline.
  *
@@ -94,6 +99,7 @@ typedef struct {
                                         * session with it played more extremes, not fewer (Velo notes/01-lab.md) */
     uint16_t d_floor;                  /* driven: the reading that means 127 (every key's floor); 0 = the level's default */
     uint16_t t_curve;                  /* the top row: its own curve's exponent x 100; 0 = d_curve */
+    uint16_t d_firm_lo, d_firm_hi;     /* driven: the range the shared firm end follows the playing in; 0 = it stays */
 } sense_cfg_t;
 
 typedef struct {
@@ -122,6 +128,7 @@ typedef struct {
     uint16_t base;                     /* the reading while open, x 1 (smoothed in base16) */
     uint16_t base16;
     uint16_t peak;                     /* the highest reading above base since the press */
+    uint16_t first;                    /* the first one: the velocity */
     uint8_t down;
     uint8_t n;                         /* readings since the press */
 } sense_probe_t;
@@ -138,7 +145,7 @@ typedef struct {
     uint8_t dt_ms;                     /* on: touch to the velocity sample; off: lift to release, in ms */
 } sense_ev_t;
 
-static sense_cfg_t sn_cfg = {900, 400, 600, 1, 0, 72, 127, 32, 24000, 0, 70, 1000, 64, 27, 44, 0, 0, 0};
+static sense_cfg_t sn_cfg = {900, 400, 600, 1, 0, 72, 127, 32, 24000, 0, 70, 1000, 64, 27, 44, 0, 0, 0, 0, 0};
 #define SN_FLOOR0 190u                 /* a key's floor before it has been played hard */
 /* the driven floor before a key has seated lower, by DRIVE level: a little above the firm presses
  * measured on key 3 (389 / 547 / 740 / 805 at levels 1..4; keys differ by up to ~120). The floor
@@ -225,10 +232,10 @@ static uint8_t sense_pressure(uint32_t key)
     k = &sn_key[key];
     if (sn_cfg.drive && k->dn) {                   /* pressing harder than the landing */
         range = sn_cfg.d_at_range ? sn_cfg.d_at_range : 1u;
-        rel = k->dland > k->d ? k->dland - k->d : 0u;
+        rel = k->dland > k->d ? (uint32_t)(k->dland - k->d) : 0u;
     } else {
         range = sn_cfg.at_range ? sn_cfg.at_range : 1u;
-        rel = k->v > k->floor_ ? k->v - k->floor_ : 0u;
+        rel = k->v > k->floor_ ? (uint32_t)(k->v - k->floor_) : 0u;
     }
     if (rel >= range)
         return 127;
@@ -304,6 +311,27 @@ static void sense_learn(sense_key_t *k, uint32_t m)
     if (k->nland < 255u)
         k->nland++;
     sn_cal_changed = 1;
+}
+
+/* a landing at m: the firm end every key shares (top): down half the way to a firmer one, 16 counts at most, else up
+ * half a count */
+static void sense_learn_firm(uint32_t m)
+{
+    uint32_t f = sn_key[0].f16, k, down;
+    if (!sn_cfg.d_firm_hi)
+        return;
+    if (m << 4 < f) {
+        down = (f - (m << 4)) / 2u;
+        f -= down < 16u << 4 ? down : 16u << 4;
+    } else {
+        f += 8u;
+    }
+    f = f < (uint32_t)sn_cfg.d_firm_lo << 4 ? (uint32_t)sn_cfg.d_firm_lo << 4
+      : f > (uint32_t)sn_cfg.d_firm_hi << 4 ? (uint32_t)sn_cfg.d_firm_hi << 4 : f;
+    for (k = 0; k < SN_NKEYS; k++) {
+        sn_key[k].f16 = f;
+        sn_key[k].dfloor = (uint16_t)(f >> 4);
+    }
 }
 
 /* the main loop's copy of the calibration (to save), and back (restored at power-on) */
@@ -397,6 +425,7 @@ static void sense_sample(uint32_t key, uint32_t v, uint32_t now, int driven)
                 k->dland = (uint16_t)m;
                 k->vel = sense_velocity_d(m, k->dfloor, k->dceil);
                 sense_learn(k, m);
+                sense_learn_firm(m);
                 m |= SN_DRIVEN;
             } else {
                 k->vel = sense_velocity(m > k->floor_ ? m - k->floor_ : 0u);
@@ -454,6 +483,8 @@ static void sense_probe(uint32_t k, uint32_t v, uint32_t pressed)
     } else {
         uint32_t rel = v > p->base ? v - p->base : 0u;
         p->down = 1;
+        if (!p->n)
+            p->first = (uint16_t)rel;
         if (p->n < 255u)
             p->n++;
         if (rel > p->peak)
@@ -461,20 +492,16 @@ static void sense_probe(uint32_t k, uint32_t v, uint32_t pressed)
     }
 }
 
-/* the velocity of key k from the probe's peak since the press, 0 when there is no reading: t_lo = 1,
- * t_hi = 127, with t_curve between (or the driven keys' curve). 2026-10-15, played on every key: the
- * probe cannot tell a light press (8 counts above a bare touch, against the direct reading's ~200), so
- * it stays for the top row only, at 0 / 43 / 2.40 (the user's choice). Measured
- * (Velo notes/01-lab.md, DRIVE 2): any contact lifts the probe ~20, a light press 27..36, a firm one
- * piles up at 43..45 (the weak driver's current limit); with 20..48 the lightest press read ~35 and
- * nothing reached 127, so the ends sit at the clusters: 27 and 44 */
+/* the velocity of key k from the probe's first reading after the press, 0 when there is no reading: t_lo = 1,
+ * t_hi = 127, with t_curve between (or the driven keys' curve). The probe is for the top row only: on the other keys
+ * the direct reading spreads a press over ~300 counts against its ~40 (Velo notes/01-lab.md, DRIVE 2) */
 static uint8_t sense_probe_velocity(uint32_t t)
 {
     uint32_t lo = sn_cfg.t_lo, hi = sn_cfg.t_hi > sn_cfg.t_lo ? sn_cfg.t_hi : sn_cfg.t_lo + 1u, pk;
     float top = (float)(sn_cfg.vmax ? sn_cfg.vmax : 1u), c, x;
     if (t >= SN_NKEYS || !sn_probe[t].down)
         return 0;
-    pk = sn_probe[t].peak;
+    pk = sn_probe[t].first;
     if (pk <= lo)
         return 1;
     if (pk >= hi)

@@ -71,6 +71,16 @@ expect prs >40
 shot touch.png
 key 7 up
 wait 50
+# a top-row key let go while its press still waits for the probe: it plays on release, at its velocity
+out
+key 22 down 60
+key 22 up
+wait 60
+expect_out USB 90 57 3E
+expect_out USB 80 57 00
+expect vel >50
+expect vel <70
+out
 # REC held a second: Bluetooth off (and saved: off after a restart too), then on again
 listen
 wait 1200

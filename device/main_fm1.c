@@ -142,6 +142,12 @@ static void render_block(int32_t *o)                /* ALNK0: one half, measured
                     o[2u * k + i] = 0;
             }
 #endif
+            if (mirror_muted()) {                   /* muted from the mirror's remote (op 7): the USB recording
+                                                     * and Bluetooth took it above; the speaker and headphones silent */
+                uint32_t i;
+                for (i = 0; i < 2u * REND_FRAMES; i++)
+                    o[2u * k + i] = 0;
+            }
         }
     }
     us = (fm1_ticks() - t0) / FM1_TICKS_PER_US;

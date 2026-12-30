@@ -13,6 +13,6 @@ bt_log = true                  # the audio set-up step by step on the log (diagn
 ble_central = true             # and connects to Bluetooth MIDI devices (one link at a time)
 # the site (tools/make_site.py, tools/publish_site.sh)
 tagline = "a starting point for FM-1 firmware"
-repo = "https://github.com/charlesvestal/fm1-base"
+repo = "https://github.com/tidelands/fm1-base"
 licence = "MPL-2.0"
 credits = ""                   # a sentence for the installer's footer: what your firmware is built from

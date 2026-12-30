@@ -452,10 +452,12 @@ static int un_local(uint32_t len)                 /* the IP layer's frame at own
 }
 #endif
 static int jn_away(void);
+static void jn_air_dst(uint8_t dst[6]);           /* (below: the group's units are not known here yet) */
 static void jn_air(uint32_t len)                  /* MODE JANK: wifi_txb's frame out on the group's air, as it is */
 {
     if (jn_away())
         return;                                   /* (the radio is on another channel: nobody of the group there) */
+    jn_air_dst(own_frame() + 4);
     wt_prepare(len, JN_WCID, !(own_frame()[4] & 1u));   /* (no key, no client entry; unicast acknowledged, a group frame not) */
     if (fm1_wifi_tx(wifi_txb) == 0)
         wl.n_tx++;
@@ -688,6 +690,7 @@ static struct {
     uint32_t t_seen;                      /* ms a LOCK of our group was last heard (another unit locked on this channel) */
     struct jn_net n;
 } jnk;
+static void jn_air_dst(uint8_t dst[6]) { jn_mark(&jnk.n, dst, own_ms()); }   /* (a jank beside a router acknowledges nothing: sent to it as a group frame) */
 static int jn_is_beside(void) { return JNK_UP && jnk.beside; }
 static uint32_t own_jank_group(void) { return wn_st.ap.grp >= 1u && wn_st.ap.grp <= WN_GROUPS ? wn_st.ap.grp : 1u; }
 static int own_jank(void) { return FM1B_WIFI_JANK && wn_jank_on(&wn_st); }   /* (JANK's switch; WI-FI's may be ON too: then the group is beside the station) */   /* (wifi_jank only: plat.h FM1B_WIFI_JANK) */

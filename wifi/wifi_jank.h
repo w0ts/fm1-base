@@ -32,6 +32,7 @@ struct jn_peer {
     uint8_t used;
     uint32_t t_heard;                      /* ms */
     uint32_t n_data;                       /* frames received from it */
+    uint8_t router;                        /* its last LOCK frame: it is joined to a router too (jn_mark) */
 };
 
 struct jn_net {
@@ -65,4 +66,8 @@ struct jn_lock {
 uint32_t jn_lock_build(uint8_t f[JN_LOCK_LEN], const uint8_t mac[6], const uint8_t bssid[6], uint32_t flags, uint32_t ch, uint32_t group,
                        uint32_t counter);                                       /* the frame, JN_LOCK_LEN bytes */
 int jn_lock_parse(const uint8_t *f, uint32_t len, const uint8_t bssid[6], struct jn_lock *out);   /* 1: a LOCK frame of that group's BSSID */
+/* A jank (02:6a:6b.., its Link node 06:6a:6b..) joined to a router does not acknowledge the group's unicast: each frame would be resent to the
+ * retry limit. While its LOCK frames say so, a unicast to it goes out group-addressed, 03:6a:6b.. / 07:6a:6b.. (jank's docs/air.md: every jank
+ * reads it back as the unicast it is): dst changed. Any other address stays */
+void jn_mark(const struct jn_net *n, uint8_t dst[6], uint32_t now_ms);
 #endif

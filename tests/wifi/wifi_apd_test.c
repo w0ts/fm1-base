@@ -629,6 +629,32 @@ int main(void)
             check(txlog[m0 % TXMAX].ack && txlog[m0 % TXMAX].wcid == JN_WCID && !memcmp(txlog[m0 % TXMAX].f + 4, omac, 6) &&
                   !(txlog[m0 % TXMAX].f[1] & 0x43u), "... acknowledged by the MAC, the plain WCID, open, ad-hoc");
             check(plat_net_udp_send(20808, 0xA9FE0606u, 20808, "PING", 4) != 0, "an address never heard: not sent");
+            {                                     /* a jank beside a router: it cannot acknowledge the group's unicast (jn_mark) */
+                static const uint8_t unit[6] = {0x02, 0x6A, 0x6B, 1, 2, 3}, node[6] = {0x06, 0x6A, 0x6B, 1, 2, 3}, sent[6] = {0x07, 0x6A, 0x6B, 1, 2, 3};
+                struct wifi_ip j;
+                const struct txe *e;
+                wifi_ip_ibss_init(&j, node, jnk.n.bssid, 0xA9FE0707u, 0);
+                n = wifi_ip_send_udp(&j, 20808, 0xE04C4E4Bu, 20808, (const uint8_t *)"LINK", 4, fr);
+                jn_rx(fr, n, -40, now_us());
+                e = &txlog[ntx % TXMAX];
+                check(plat_net_udp_send(20808, 0xA9FE0707u, 20808, "PING", 4) == 0 && e->ack && !memcmp(e->f + 4, node, 6), "a jank with no router: plain unicast, acknowledged");
+                (void)jn_lock_build(fr, unit, jnk.n.bssid, JN_LOCK_LOCKED | JN_LOCK_ROUTER, jnk.n.ch, 1u, 1u);
+                jn_rx(fr, JN_LOCK_LEN, -40, now_us());
+                e = &txlog[ntx % TXMAX];
+                check(plat_net_udp_send(20808, 0xA9FE0707u, 20808, "PING", 4) == 0 && !e->ack && !memcmp(e->f + 4, sent, 6),
+                      "its LOCK says a router: sent group-addressed, no acknowledgement waited for");
+                e = &txlog[ntx % TXMAX];
+                check(plat_net_udp_send(20808, 0xA9FE0505u, 20808, "PING", 4) == 0 && e->ack && !memcmp(e->f + 4, omac, 6), "... another FM-1's unicast as ever");
+                (void)jn_lock_build(fr, unit, jnk.n.bssid, JN_LOCK_ROUTER, jnk.n.ch, 1u, 2u);
+                jn_rx(fr, JN_LOCK_LEN, -40, now_us());
+                e = &txlog[ntx % TXMAX];
+                check(plat_net_udp_send(20808, 0xA9FE0707u, 20808, "PING", 4) == 0 && e->ack && !memcmp(e->f + 4, node, 6), "... its UNLOCK: plain unicast again");
+                (void)jn_lock_build(fr, unit, jnk.n.bssid, JN_LOCK_LOCKED | JN_LOCK_ROUTER, jnk.n.ch, 1u, 3u);
+                jn_rx(fr, JN_LOCK_LEN, -40, now_us());
+                ms += JN_HEARD_MS + 1u;
+                e = &txlog[ntx % TXMAX];
+                check(plat_net_udp_send(20808, 0xA9FE0707u, 20808, "PING", 4) == 0 && e->ack, "... and no LOCK for 3 s: plain unicast again");
+            }
             {
                 struct wifi_ip c2;
                 uint32_t mine = wl.ip.ip, g1 = group_rx;

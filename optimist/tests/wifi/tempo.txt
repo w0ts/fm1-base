@@ -1,0 +1,155 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Who sets Link's tempo (ui/opt_wifi.h wl_push_own, Optimist's clock_sync.c): a peer's tempo is followed and never sent back,
+# not the old one after a jump (its clock looks unsteady for a few ticks, no source is followed then) nor a rounded one;
+# a tempo turned on the FM-1 (PLAY held, K1) always reaches the session. After tests/wifi/wifi.txt's join (its flash is not read:
+# joined again here); optimist/run.sh's wifi run
+wait 1500
+master 2048
+wait 100
+wifi_net HOSTNET password1 6
+link_peer 120
+tap GLO
+wait 100
+tap GLO
+wait 100
+spin SELECT 3
+wait 100
+spin K1 1
+wait 100
+spin K1 1
+wait 3500
+wifi join HOSTNET password1
+wait 9000
+expect wifi_state 5
+expect link_peers 1
+expect bpm 120
+expect peer_bpm_x10 1200
+# jumps on the peer, small and large, down and up, whole and not
+link_peer tempo 100
+wait 3000
+expect peer_bpm_x10 1000
+expect bpm 100
+link_peer tempo 137
+wait 3000
+expect peer_bpm_x10 1370
+expect bpm 137
+link_peer tempo 60
+wait 3000
+expect peer_bpm_x10 600
+expect bpm 60
+link_peer tempo 180
+wait 3000
+expect peer_bpm_x10 1800
+expect bpm 180
+link_peer tempo 91.25
+wait 3000
+expect peer_bpm_x10 912
+expect bpm 91
+link_peer tempo 133.33
+wait 3000
+expect peer_bpm_x10 1333
+expect bpm 133
+link_peer tempo 70.5
+wait 3000
+expect peer_bpm_x10 705
+link_peer tempo 120
+wait 3000
+expect peer_bpm_x10 1200
+expect bpm 120
+# turned on the FM-1, 12 times: each one reaches the peer
+press PLAY
+wait 1200
+spin K1 8
+wait 900
+release PLAY
+wait 1500
+expect peer_bpm_x10 1280
+expect bpm 128
+press PLAY
+wait 1207
+spin K1 -5
+wait 900
+release PLAY
+wait 1500
+expect peer_bpm_x10 1230
+expect bpm 123
+press PLAY
+wait 1214
+spin K1 -6
+wait 900
+release PLAY
+wait 1500
+expect peer_bpm_x10 1170
+expect bpm 117
+press PLAY
+wait 1221
+spin K1 7
+wait 900
+release PLAY
+wait 1500
+expect peer_bpm_x10 1240
+expect bpm 124
+press PLAY
+wait 1228
+spin K1 4
+wait 900
+release PLAY
+wait 1500
+expect peer_bpm_x10 1280
+expect bpm 128
+press PLAY
+wait 1235
+spin K1 -8
+wait 900
+release PLAY
+wait 1500
+expect peer_bpm_x10 1200
+expect bpm 120
+press PLAY
+wait 1242
+spin K1 8
+wait 900
+release PLAY
+wait 1500
+expect peer_bpm_x10 1280
+expect bpm 128
+press PLAY
+wait 1249
+spin K1 -5
+wait 900
+release PLAY
+wait 1500
+expect peer_bpm_x10 1230
+expect bpm 123
+press PLAY
+wait 1256
+spin K1 -6
+wait 900
+release PLAY
+wait 1500
+expect peer_bpm_x10 1170
+expect bpm 117
+press PLAY
+wait 1263
+spin K1 7
+wait 900
+release PLAY
+wait 1500
+expect peer_bpm_x10 1240
+expect bpm 124
+press PLAY
+wait 1270
+spin K1 4
+wait 900
+release PLAY
+wait 1500
+expect peer_bpm_x10 1280
+expect bpm 128
+press PLAY
+wait 1277
+spin K1 -8
+wait 900
+release PLAY
+wait 1500
+expect peer_bpm_x10 1200
+expect bpm 120

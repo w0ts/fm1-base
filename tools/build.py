@@ -185,7 +185,6 @@ APP_DIR holds the app (app.h, app.c, its sources) and its fm1.toml:
                              plat.h; felucca-bsp usb.c FELUCCA_MSC), no USB MIDI or audio meanwhile
   sd = true                  a microSD card and its files (FM1B_SD: device/sd.c, lib/sd_fs.c, FatFs in lib/fatfs; plat_sd_* in
                              plat.h; felucca-bsp's fm1_sd_hw.h): a card mod, the m-card board on the FM-1 (docs/SD.md)
-  sd_exfat = true            with sd: exFAT cards too (FM1B_SD_EXFAT, lib/fatfs/ffconf.h), 64 GB and up as they are sold: ~4 KB
   usb_drive = true           with sd: a USB stick or card reader as the card when the app selects it (FM1B_USB_DRIVE:
                              device/usbdisk.c, device/drive.c, plat_drive_* in plat.h; felucca-bsp's mass-storage host,
                              FELUCCA_USB_HOST_MSC); brings usb_host
@@ -2210,7 +2209,7 @@ OPT_ON = ("lcd_panel",)   # the optional parts on unless fm1.toml says false
 
 def opt_flags():
     """the optional parts an fm1.toml turns on that need no SDK: the same on the device, the host and the web"""
-    flags = [f"-D{flag}=1" for key, flag in (("mirror", "FM1B_MIRROR"), ("backup", "FM1B_BACKUP"), ("cpu2", "FM1B_CPU2"), ("usb_host", "FM1B_USB_HOST"), ("msc", "FM1B_MSC"), ("sd", "FM1B_SD"), ("sd_exfat", "FM1B_SD_EXFAT"),
+    flags = [f"-D{flag}=1" for key, flag in (("mirror", "FM1B_MIRROR"), ("backup", "FM1B_BACKUP"), ("cpu2", "FM1B_CPU2"), ("usb_host", "FM1B_USB_HOST"), ("msc", "FM1B_MSC"), ("sd", "FM1B_SD"),
                                            ("resources", "FM1B_RES"), ("lcd_panel", "FM1B_LCD_PANEL"), ("xdata2", "FM1B_XDATA2"),
                                            ("headphones", "FM1B_HEADPHONES"), ("companion", "FM1B_COMPANION"),
                                            ("backlight", "FM1B_BACKLIGHT"), ("card_files", "FM1B_CARD_FILES"),

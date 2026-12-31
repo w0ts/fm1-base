@@ -110,6 +110,8 @@ void wn_scan_clear(struct wn_scan *t);
 int wn_parse_beacon(const uint8_t *f, uint32_t len, uint8_t ch, int8_t rssi, struct wn_ap *out);
 /* add or refresh by BSSID (the stronger RSSI kept); the table keeps the strongest WN_SCAN_MAX. 1 if a new BSSID */
 int wn_scan_add(struct wn_scan *t, const struct wn_ap *ap);
+/* the AP of that BSSID out of the table (it did not answer, or went): only heard again is it there again */
+void wn_scan_drop(struct wn_scan *t, const uint8_t bssid[6]);
 /* the table's rows, strongest first (the table itself is kept sorted) */
 int wn_scan_best_for(const struct wn_scan *t, const uint8_t *ssid, uint32_t len);   /* strongest AP of that SSID, or -1 */
 #endif

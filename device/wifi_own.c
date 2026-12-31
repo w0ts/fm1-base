@@ -1051,7 +1051,17 @@ static void lg_poll(void)                         /* once a pass, after the grou
 static int wc_auto(void) { return wn_st.mode == WN_MODE_AUTO; }   /* (saved networks joined by themselves) */
 static int wc_mode_off(void) { uint8_t m = wn_st.mode; return m == WN_MODE_OFF || m == WN_MODE_AP || m == WN_MODE_AP_MAN; }   /* (JANK alone is WI-FI OFF: the manager rests) */
 static void wc_to(uint32_t st) { wc.st = (uint8_t)st; wc.t0 = own_ms(); }
-static void wc_fail(uint32_t why) { wc.fail = (uint8_t)why; wc.fails++; wc_to(WC_FAIL); wc.t_retry = own_ms(); }
+static void wc_fail(uint32_t why)
+{
+    if (why != WCF_NOCAL && why != WCF_NOAP)      /* a join failed or the AP went: it must be heard again to be chosen again. The table is
+                                                   * kept from sweep to sweep, and AUTO takes the most recent saved network in it: one that
+                                                   * is gone hid every other for good (2026-12-31, an access point switched off) */
+        wn_scan_drop(&wc_tab, wc.ap.bssid);
+    wc.fail = (uint8_t)why;
+    wc.fails++;
+    wc_to(WC_FAIL);
+    wc.t_retry = own_ms();
+}
 static void wc_send(uint32_t len) { own_tx(len, 1u, 1u); }
 static void wc_on_scan(const uint8_t *f, uint32_t len, int8_t rssi, int64_t now)
 {

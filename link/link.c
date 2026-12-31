@@ -572,6 +572,8 @@ static void meas_pong(struct lk_node *k, uint32_t ip, uint16_t port, const uint8
         meas_done(k, 0, 0, now);
         return;
     }
+    k->meas.retries = 0;                           /* (an answer: the tries count what is missed in a row. Link counts them over the whole
+                                                    * measurement, some 50 round trips: with 15 % lost on the air it hardly ever ends well) */
     send_ping(k, ip, port, now, gt, 1);
     if (gt && pht && k->meas.n < LK_PTS) {
         k->meas.rtt[k->meas.n] = rtt16(now - pht);                 /* our ping and its pong */

@@ -140,7 +140,7 @@ static int wa_default_key(char *out) { return plat_wifi_ap_default_key(out); }  
 #define WL_Q 16u                                /* the tick ring (the main loop writes, the 1 kHz tick reads) */
 #define WL_AHEAD_US 25000                       /* ticks are queued this far before their time */
 static struct {
-    uint8_t feed, started, own_playing, on;
+    uint8_t feed, started, own_playing, on, led;   /* led: Link was the clock followed at the last pass */
     uint32_t k;                                 /* the next MIDI clock tick: 24 a beat of the session */
     int32_t own_mpb;
     uint32_t n_ticks, n_restart, n_catchup;
@@ -250,18 +250,19 @@ static uint32_t wl_wait_beats(void)
 }
 static void wl_push_own(void)                   /* the FM-1's own PLAY / STOP and tempo, to the Link session */
 {
-    int32_t mpb;
+    int32_t mpb = wl_mpb_now();                 /* (read before link_tempo_req goes: until then no tick writes G_BPM) */
+    int turned = link_tempo_req;
+    link_tempo_req = 0;
     if (!wl.ip.ip || link_eff() == LINK_OFF || plat_link_peers() == 0)
         return;                                 /* (no session to tell yet) */
-    if (sy.src == MSRC_LINK) {                  /* Link drives us: no echo, but a tempo the user turned goes to the session */
-        if (link_tempo_req) {
-            link_tempo_req = 0;
-            wlk.own_mpb = wl_mpb_now();
-            plat_link_set_tempo(wlk.own_mpb);
-        }
+    if (sy.src == MSRC_LINK || wlk.led) {       /* Link drives us (or did until this pass: G_BPM may have followed it since): no echo, but a tempo the user turned goes to the session */
+        if (turned)
+            plat_link_set_tempo(mpb);
+        wlk.own_mpb = mpb;                      /* (the session's: a jump of its tempo leaves us without a source for a few */
+        wlk.led = sy.src == MSRC_LINK;
+        wlk.own_playing = song.playing;         /* ticks, which must not send the old tempo, or a stop, back to it) */
         return;
     }
-    mpb = wl_mpb_now();
     if (mpb != wlk.own_mpb) {
         plat_link_set_tempo(mpb);
         wlk.own_mpb = mpb;

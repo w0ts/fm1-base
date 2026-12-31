@@ -109,3 +109,23 @@ reason = "glibc in the distroless build image (a DNS answer with RES_NOAAAA): no
 id = "DEBIAN-CVE-2026-120664"
 ignoreUntil = 2027-01-15
 reason = "openssl (slow path validation of a certificate with repeated RFC 3779 address families) in the distroless build image: no fix in any Debian release yet; offline, unprivileged compile-only container"
+
+[[IgnoredVulns]]
+id = "DEBIAN-CVE-2026-107495"
+ignoreUntil = 2027-01-15
+reason = "openssl (CCM authenticates only the last chunk of associated data given in several calls) in the distroless build image: no fix in Debian 13 yet; the compiler encrypts nothing; offline, unprivileged compile-only container"
+
+[[IgnoredVulns]]
+id = "DEBIAN-CVE-2026-133887"
+ignoreUntil = 2027-01-15
+reason = "openssl (NULL pointer in verifying an RSA signature with X9.31 padding) in the distroless build image: no fix in Debian 13 yet; the compiler verifies no signatures; offline, unprivileged compile-only container"
+
+[[IgnoredVulns]]
+id = "DEBIAN-CVE-2026-136763"
+ignoreUntil = 2027-01-15
+reason = "openssl (a TLS server with GOST key exchange accepts a renegotiation without CertificateVerify) in the distroless build image: no fix in Debian 13 yet; the compiler speaks no TLS, or any network; offline, unprivileged compile-only container"
+
+[[IgnoredVulns]]
+id = "DEBIAN-CVE-2026-72896"
+ignoreUntil = 2027-01-15
+reason = "openssl (a CCM nonce truncated when the key is set before the lengths) in the distroless build image: no fix in Debian 13 yet; the compiler encrypts nothing; offline, unprivileged compile-only container"

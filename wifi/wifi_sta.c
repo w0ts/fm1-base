@@ -264,11 +264,14 @@ int wifi_sta_rx_eapol(struct wifi_sta *sta, const uint8_t *pkt, uint32_t len, ui
     if (key_info & (1u << 3)) {
         /* Message 1 from AP: Key ACK=1, MIC=0 */
         if ((key_info & (1u << 7)) && !(key_info & (1u << 8))) {
+            if (sta->state == WIFI_STA_STATE_CONNECTED && replay <= sta->replay_cnt)
+                return -1;                              /* (a late copy, joined already) */
+            /* Generate SNonce and derive PTK. The AP asking again (the same ANonce: our Message 2 late or lost) gets the
+             * same SNonce: its Message 3 may answer either Message 2 */
+            if (sta->state != WIFI_STA_STATE_WAIT_M3 || memcmp(sta->anonce, pkt + 17, 32) != 0)
+                gen_snonce(sta, sta->snonce);
             sta->replay_cnt = replay;
             memcpy(sta->anonce, pkt + 17, 32);
-
-            /* Generate SNonce and derive PTK */
-            gen_snonce(sta, sta->snonce);
             wifi_sta_derive_ptk(sta->pmk, sta->mac, sta->bssid, sta->snonce, sta->anonce, (uint8_t *)&sta->ptk);
 
             /* Build Message 2 */
@@ -523,6 +526,10 @@ int wifi_sta_rx_frame(struct wifi_sta *sta, const uint8_t *frame, uint32_t len, 
 
     /* Data frame: check for LLC/SNAP 802.1X EAPOL */
     if ((frame[0] & 0x0Cu) != 0x08u)
+        return -1;
+    /* From our AP, to us: while joining, the radio hears every station's frames (FM1_WIFI_RX_FILTER_ALL), and another one's
+     * key frames spoil our handshake */
+    if (memcmp(frame + 4, sta->mac, 6) != 0 || memcmp(frame + 10, sta->bssid, 6) != 0)
         return -1;
 
     /* Check QoS Data bit */

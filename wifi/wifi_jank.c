@@ -26,6 +26,7 @@ uint32_t jn_addr(const uint8_t b[2])
 uint32_t jn_heard(struct jn_net *n, const uint8_t *f, uint32_t len, int8_t rssi, uint32_t now_ms)
 {
     struct jn_peer *p = 0, *q;
+    struct jn_lock lk;
     if (len < 24u || (f[0] & 0x0Cu) != 0x08u || (f[1] & 0x43u) || (f[10] & 1u) || memcmp(f + 16, n->bssid, 6) || !memcmp(f + 10, n->mac, 6))
         return 0;                             /* (not data, an access point's, protected, another network's, our own) */
     for (q = n->peer; q < n->peer + JN_PEERS; q++) {
@@ -45,6 +46,8 @@ uint32_t jn_heard(struct jn_net *n, const uint8_t *f, uint32_t len, int8_t rssi,
         p->rssi = rssi;
         p->t_heard = now_ms;
         p->n_data++;
+        if (jn_lock_parse(f, len, n->bssid, &lk))
+            p->router = (lk.flags & (JN_LOCK_LOCKED | JN_LOCK_ROUTER)) == (JN_LOCK_LOCKED | JN_LOCK_ROUTER);
     }
     return (f[4] & 1u) || !memcmp(f + 4, n->mac, 6);
 }
@@ -95,4 +98,16 @@ int jn_lock_parse(const uint8_t *f, uint32_t len, const uint8_t bssid[6], struct
     out->group = f[38];
     out->counter = (uint16_t)((uint32_t)f[40] << 8 | f[41]);
     return out->ch >= 1u && out->ch <= 13u && out->group >= 1u && out->group <= 9u;
+}
+
+void jn_mark(const struct jn_net *n, uint8_t dst[6], uint32_t now_ms)
+{
+    const struct jn_peer *p;
+    if ((dst[0] & (uint8_t)~0x04u) != 0x02u || dst[1] != 0x6Au || dst[2] != 0x6Bu)
+        return;                               /* (not a jank's) */
+    for (p = n->peer; p < n->peer + JN_PEERS; p++)     /* (the LOCK is the unit's, 02: its Link node's address differs in one bit) */
+        if (p->used && p->router && now_ms - p->t_heard < JN_HEARD_MS && !((p->mac[0] ^ dst[0]) & (uint8_t)~0x04u) && !memcmp(p->mac + 1, dst + 1, 5)) {
+            dst[0] |= 1u;
+            return;
+        }
 }

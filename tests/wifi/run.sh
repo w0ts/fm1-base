@@ -58,6 +58,7 @@ else
     FAIL=1
 fi
 t jank_air jank_air_test.c -Ilink         # MODE JANK on a model of the air: 2, 3, 4 units, joins, leaves, loss, two groups, the phase
+t link_loss link_loss_test.c                # joining at 20 % loss: the tries of a measurement count what is missed in a row
 t link link_test.c                    # Ableton Link (link/, GPL-3.0-only): wire format, join, tempo, phase, start / stop
 t link_mem link_mem_test.c -DPLAT_HOST -DFM1B_WIFI=1 -DFM1B_WIFI_OWN=1 -DFM1B_LINK=1 -DFM1B_BLE=1 -DFM1B_WIFI_MEM=1 -Ilink   # Link's node lent by the app
 t countdown countdown_test.c               # the Link example's start countdown (examples/link/countdown.h): the bar line, the beats left

@@ -325,6 +325,17 @@ int wn_scan_add(struct wn_scan *t, const struct wn_ap *ap)
     return added;
 }
 
+void wn_scan_drop(struct wn_scan *t, const uint8_t bssid[6])
+{
+    uint32_t i;
+    for (i = 0; i < t->n && memcmp(t->ap[i].bssid, bssid, 6); i++)
+        ;
+    if (i >= t->n)
+        return;
+    for (; i + 1u < t->n; i++)
+        t->ap[i] = t->ap[i + 1u];
+    t->n--;
+}
 int wn_scan_best_for(const struct wn_scan *t, const uint8_t *ssid, uint32_t len)
 {
     uint32_t i;

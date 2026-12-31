@@ -181,6 +181,21 @@ static void t_scan(void)
     ok(wn_scan_best_for(&t, (const uint8_t *)"mots", 4) == 0 && t.ap[wn_scan_best_for(&t, (const uint8_t *)"mots", 4)].bssid[5] == 1,
        "the strongest AP of an SSID");
     ok(wn_scan_best_for(&t, (const uint8_t *)"nope", 4) == -1, "an SSID not heard");
+    {                                                    /* a network gone (a join got no answer, a router lost): out of the
+                                                          * table, so AUTO goes on to the next saved one */
+        struct wn_scan g = t;
+        const uint8_t b1[6] = {t.ap[0].bssid[0], t.ap[0].bssid[1], t.ap[0].bssid[2], t.ap[0].bssid[3], t.ap[0].bssid[4], 1};
+        wn_scan_drop(&g, b1);
+        ok(g.n == 2u && g.ap[0].bssid[5] == 2 && g.ap[1].bssid[5] == 3, "an AP dropped: the others move up, in order");
+        ok(wn_scan_best_for(&g, (const uint8_t *)"mots", 4) == 0, "its SSID's other AP is the next choice");
+        wn_scan_drop(&g, b1);
+        ok(g.n == 2u, "an AP not in the table: nothing dropped");
+        ap_of(&a, 1, "mots", -55);
+        ok(wn_scan_add(&g, &a) == 1 && g.n == 3u, "heard again: back in the table");
+        for (i = 0; i < g.n && g.ap[i].bssid[5] != 1; i++)
+            ;
+        ok(i < g.n && g.ap[i].rssi == -55, "with the signal heard now, not the old one");
+    }
     for (i = 0; i < 20u; i++) {                          /* more than the table holds: the strongest stay */
         char nm[8];
         snprintf(nm, sizeof nm, "n%u", i);

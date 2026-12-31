@@ -442,8 +442,6 @@ def conf():
     # off; both remain fm1-base's own options)
     if not flags.get("FELUCCA_DEBUG_STATS", 1):
         print("debug_stats = false")                   # (DEBUG_STATS off: SYSTEM > General without its line, core/dbgstats.h)
-    if flags.get("FELUCCA_SD_EXFAT", 0):
-        print("sd_exfat = true")                       # exFAT cards (SD_EXFAT: lib/fatfs/ffconf.h FM1B_SD_EXFAT)
     if flags.get("FELUCCA_USB_TRACE", 0):
         print("usb_trace = true")                      # USB MIDI's packets traced (USB_TRACE: device/usb_trace.c)
     if flags.get("FELUCCA_CDC", 0):

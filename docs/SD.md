@@ -57,7 +57,7 @@ if (plat_sd_start() == 0) {   /* the card found, started and its FAT mounted (dr
 - FatFs is R0.16 with ChaN's patches 1 and 2, configured in `lib/fatfs/ffconf.h`: long names in UTF-8, fast seek
   (`f_lseek` with a cluster table, for streaming without reading the FAT), `f_expand` (a contiguous file), one shared
   sector window (`FF_FS_TINY`), no clock (files are dated 2026-01-01). FAT12, FAT16 and FAT32. exFAT (SDXC cards as
-  they come, 64 GB and up) with `sd_exfat = true` in fm1.toml (about 4 KB); or format the card FAT32.
+  they come, 64 GB and up) with `-DFM1B_SD_EXFAT=1` in the build's flags; or format the card FAT32.
 
 **Main loop only, from `app_ui_init` on.** The card shares SPI1 with the screen, so every call is a session between
 two LCD transfers and blocks until it's done: never from `app_render`, `app_tick` or the second core. Rough times at
@@ -107,7 +107,7 @@ in this page then goes to that drive: `plat_sd_start`, FatFs, `plat_sd_read` / `
   computer instead: `web/fm1files.js`'s `DriveFiles` has `CardFiles`' calls (`ls`, `stat`, `read`, `write`,
   `mkdir`, `delete`, `rename`, `sync`) on a folder the user picks (`chooseDrive()`, Chrome and Edge). Then the drive
   goes on the FM-1.
-- The drive must be FAT (FAT32 for most): exFAT, as cards of 64 GB and up come, only with `sd_exfat = true` in fm1.toml.
+- The drive must be FAT (FAT32 for most): exFAT, as cards of 64 GB and up come, only with `-DFM1B_SD_EXFAT=1`.
 - Every buffer the USB controller reads into or sends from is in main SRAM: a caller's buffer elsewhere (cache RAM)
   goes through felucca-bsp's own packet buffers (`uh_dma_ok`). The controller's DMA into cache RAM was a bus error.
 - A drive found or lost is `USBH_MSG_DRIVE` or `USBH_MSG_LOST` from `plat_usb_host_msg`; then `plat_sd_start`.

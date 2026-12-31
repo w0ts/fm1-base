@@ -1264,6 +1264,84 @@ static void t_ip_dhcp_never_gives_up(void)
     }
 }
 
+/* On the air (while joining, the radio hears every station's frames): another station's key frames are not ours; Message 1
+ * sent again by the AP (our Message 2 late or lost) is answered with the same SNonce, so its Message 3 to either fits; a late
+ * copy of Message 1 after the join changes nothing */
+static uint32_t air_eapol(uint8_t *f, const uint8_t *to, const uint8_t *ap, const uint8_t *e, uint32_t n)
+{
+    memset(f, 0, 32);
+    f[0] = 0x08; f[1] = 0x02;
+    memcpy(f + 4, to, 6);
+    memcpy(f + 10, ap, 6);
+    memcpy(f + 16, ap, 6);
+    f[24] = 0xAA; f[25] = 0xAA; f[26] = 0x03; f[30] = 0x88; f[31] = 0x8E;
+    memcpy(f + 32, e, n);
+    return 32u + n;
+}
+static void t_others_and_repeats(void)
+{
+    struct wifi_sta sta;
+    uint8_t mac[6], ap[6], other[6], ap2[6], an[32], an2[32], sn[32], gtk[16], m1[99], m3[256], kde[32], enc[40], ptk[48], in[300], out[300];
+    uint32_t n = 0;
+    int res;
+    hex("021122334455", mac);
+    hex("0211223344aa", other);
+    hex("00146c7e4080", ap);
+    hex("00146c7e40ff", ap2);
+    hex("09f72c2121e7d084ee0b938c53835cae9231f24d26279f72e90c8a66699a7b55", an);
+    memset(an2, 0x77, 32);
+    hex("11223344556677889900aabbccddeeff", gtk);
+    wifi_sta_set_test_mac_wr(test_mac_wr);
+    wifi_sta_init(&sta, mac, test_rand);
+    wifi_sta_set_creds(&sta, "secretpass123", (const uint8_t *)"TestNetwork", 11);
+    wifi_sta_set_ap(&sta, ap);
+#define T(c, ...) do { checks++; if (!(c)) { fails++; printf("FAIL " __VA_ARGS__); printf("\n"); } } while (0)
+    memset(m1, 0, 99);
+    m1[0] = 0x01; m1[1] = 0x03; m1[4] = 0x02;
+    write_u16_be(m1 + 2, 95);
+    write_u16_be(m1 + 5, 0x008Au);
+    write_u16_be(m1 + 7, 16u);
+    m1[16] = 1;
+    memcpy(m1 + 17, an2, 32);
+    res = wifi_sta_rx_frame(&sta, in, air_eapol(in, other, ap, m1, 99), out, &n);
+    T(res != 1 && sta.state == WIFI_STA_STATE_WAIT_M1, "Message 1 to another station answered (res=%d state=%d)", res, sta.state);
+    res = wifi_sta_rx_frame(&sta, in, air_eapol(in, mac, ap2, m1, 99), out, &n);
+    T(res != 1 && sta.state == WIFI_STA_STATE_WAIT_M1, "Message 1 of another AP answered (res=%d state=%d)", res, sta.state);
+    memcpy(m1 + 17, an, 32);
+    res = wifi_sta_rx_frame(&sta, in, air_eapol(in, mac, ap, m1, 99), out, &n);
+    T(res == 1 && sta.state == WIFI_STA_STATE_WAIT_M3, "our Message 1 not answered (res=%d)", res);
+    memcpy(sn, out + 32 + 17, 32);
+    wifi_sta_derive_ptk(sta.pmk, mac, ap, sn, an, ptk);
+    memcpy(m1 + 17, an2, 32);
+    (void)wifi_sta_rx_frame(&sta, in, air_eapol(in, other, ap, m1, 99), out, &n);
+    T(!memcmp(sta.anonce, an, 32), "another station's Message 1 took our ANonce's place");
+    memcpy(m1 + 17, an, 32);
+    m1[16] = 2;                                     /* the AP asks again */
+    res = wifi_sta_rx_frame(&sta, in, air_eapol(in, mac, ap, m1, 99), out, &n);
+    T(res == 1 && !memcmp(out + 32 + 17, sn, 32) && out[32 + 16] == 2, "Message 1 again: another SNonce, or not answered (res=%d)", res);
+    memset(m3, 0, sizeof m3);                       /* Message 3, made from the first Message 2 */
+    m3[0] = 0x01; m3[1] = 0x03; m3[4] = 0x02;
+    write_u16_be(m3 + 5, 0x13CAu);
+    write_u16_be(m3 + 7, 16u);
+    m3[16] = 3;
+    memcpy(m3 + 17, an, 32);
+    memset(kde, 0, sizeof kde);
+    kde[0] = 0xDD; kde[1] = 22; kde[3] = 0x0F; kde[4] = 0xAC; kde[5] = 0x01; kde[6] = 0x01;
+    memcpy(kde + 8, gtk, 16);
+    mock_aes_wrap(ptk + 16, kde, 24, enc);
+    write_u16_be(m3 + 97, 32u);
+    memcpy(m3 + 99, enc, 32);
+    write_u16_be(m3 + 2, 95u + 32u);
+    compute_eapol_mic(ptk, m3, 131, m3 + 81);
+    (void)wifi_sta_rx_frame(&sta, in, air_eapol(in, other, ap, m3, 131), out, &n);
+    T(sta.state == WIFI_STA_STATE_WAIT_M3, "another station's Message 3 taken (state=%d)", sta.state);
+    res = wifi_sta_rx_frame(&sta, in, air_eapol(in, mac, ap, m3, 131), out, &n);
+    T(res == 1 && sta.state == WIFI_STA_STATE_CONNECTED, "Message 3 after a repeated Message 1 refused (res=%d state=%d)", res, sta.state);
+    res = wifi_sta_rx_frame(&sta, in, air_eapol(in, mac, ap, m1, 99), out, &n);
+    T(res != 1 && sta.state == WIFI_STA_STATE_CONNECTED, "a late copy of Message 1 broke the join (res=%d state=%d)", res, sta.state);
+#undef T
+}
+
 int main(void)
 {
     t_crypto();
@@ -1272,6 +1350,7 @@ int main(void)
     t_negative_cases();
     t_mgmt_framing();
     t_eapol_encap_and_full_join();
+    t_others_and_repeats();
     t_mac_address_and_regs();
     t_ip_early_filter();
     t_ip_arp_and_dhcp();

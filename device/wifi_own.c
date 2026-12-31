@@ -57,6 +57,8 @@ _Static_assert((int)WIFI_MODE_OFF == (int)WN_MODE_OFF && (int)WIFI_MODE_AUTO == 
 #define WC_HS_MS 6000u                   /* the 4-way's whole window */
 #define WC_PRE_MS 150u                   /* after the deauth: the AP drops its record of us */
 #define WC_LINK_MS 300u                  /* M4 sent -> DHCP: the AP needs this to take the key into use */
+#define WC_LOOKS 3u                      /* AUTO: sweeps in a row before that rest .. */
+#define WC_LOOKS_NEW 6u                  /* .. and in the first round after WI-FI ON or a router lost (leaving MODE JANK, the air is busy for seconds) */
 #define WC_RETRY_MS 20000u               /* AUTO: another round after a failure or nothing found */
 #define WC_LOST_MS 8000u                 /* joined, and nothing heard from the AP this long (its beacons): gone */
 #define WC_RADIO_MS 3000u                /* the radio is started this long after power-on at the earliest (the start's own work first) */
@@ -659,6 +661,7 @@ static struct {
     uint8_t attempt;                              /* the join's attempt (1..WC_ATTEMPTS) */
     uint8_t scan_once;                            /* plat_wifi_scan: one sweep asked */
     uint8_t quick;                                /* the list just came on screen: this sweep goes on sooner (WC_HOME_MS), the next ones do not */
+    uint8_t looks;                                /* AUTO: sweeps left in a row while no saved network is found (WC_LOOKS, then WC_RETRY_MS) */
     uint8_t home;                                 /* SCAN between two channels: the radio is back on JANK's (wc_next) */
     uint32_t fails;                               /* failures since the start (plat_wifi_fails) */
     uint32_t t0, t_retry, sweeps;                 /* ms of this state's start / the last failure; scan sweeps done */
@@ -1265,7 +1268,12 @@ static void wc_scan_step(void)
     }
     if (wc.scan_want) {                           /* the app's list is on screen: another sweep, the table kept */
         wc_next(1u, now);
+    } else if (wc_auto() && !wl.joined && !WL_JN && wn_count(&wn_st) && wc.looks > 1u) {
+        wc.looks--;
+        wc_next(1u, now);                         /* (a channel is heard for about one beacon: one lost must not cost WC_RETRY_MS. Not
+                                                   * beside JANK's group, whose channel each sweep leaves) */
     } else {
+        wc.looks = WC_LOOKS;
         wc_to(WC_IDLE);
     }
 }
@@ -1297,6 +1305,8 @@ static void wc_poll(void)                         /* once a main-loop pass: one 
         if (r == 0)
             break;
         wc_scan_clear();
+        wc.looks = WC_LOOKS_NEW;
+        wc.t_retry = now - WC_RETRY_MS;           /* (just switched on: AUTO looks at once) */
         wc_to(WC_IDLE);
         break;
     }
@@ -1388,6 +1398,7 @@ static void wc_poll(void)                         /* once a main-loop pass: one 
             wl.joined = 0;
             wc.joined_slot = 0;
             wc_fail(WCF_LOST);
+            wc.looks = WC_LOOKS_NEW;
             wc.t_retry = now - WC_RETRY_MS;       /* (AUTO: looks for a network again at once) */
         }
         break;

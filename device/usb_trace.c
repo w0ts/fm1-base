@@ -148,6 +148,35 @@ static void ut_print(int usb_side)
     q = ut_dec(q, " at ms ", ut.stop_ms);
     q = ut_dec(q, " back ms ", ut.back_ms);
     ut_line(b, q);
+#if FELUCCA_UAC
+    {                                           /* the recording's stream (felucca-bsp uac): told to run, read, fed, sent */
+        uint32_t c4 = 0;
+        f = irq_save();
+        if (!ut_host()) {
+            sie_wr(S_INDEX, 4);
+            c4 = (uint32_t)sie_rd(S_TXCSR1) << 8 | sie_rd(S_TXCSR2);
+        }
+        irq_restore(f);
+        q = ut_dec(b, "rec alt ", uac.alt);
+        q = ut_dec(q, " go ", uac.go);
+        q = ut_dec(q, " flow ", uac.flowing);
+        q = ut_dec(q, " feed ", uac.feed);
+        q = ut_dec(q, " queued ", uac.queued);
+        q = ut_dec(q, " wait ", uac.wait);
+#if FELUCCA_UAC_MEM
+        q = ut_dec(q, " mem ", ua_mem != 0);
+#endif
+        q = ut_hex(q, " csr ", c4);
+        ut_line(b, q);
+        q = ut_dec(b, "rec packets ", uac.pkts);
+        q = ut_dec(q, " missed ", uac.missed);
+        q = ut_dec(q, " under ", uac.underruns);
+        q = ut_dec(q, " over ", uac.overruns);
+        q = ut_dec(q, " stalls ", uac.stalls);
+        q = ut_dec(q, " starts ", uac.starts);
+        ut_line(b, q);
+    }
+#endif
     if (usb_side) {
         if (!ut_key)
             ut_key = (t * 2654435761u ^ fm1_ms) | 1u;

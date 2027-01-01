@@ -17,6 +17,7 @@ static void of_off(uint32_t f);
 #define FMEM_ON(f) of_on(f)
 #define FMEM_IDLE(f) of_idle(f)
 #define FMEM_OFF(f) of_off(f)
+#define FMEM_HOLD(f) ((f) == OF_UAC)                   /* (the computer starts it, nobody at the FM-1: the question stays) */
 #define OF_K(on, i) ((on) ? ARB_K(ARB_LEND0 + (i)) : FMEM_NO_K)   /* (a lent block's arena client, core/opt_lend.h) */
 #define FMEM_FEATS                                                                                                      \
     {"BT AUDIO", "SYSTEM > BT", OF_K(OPT_LEND_BTA, L_BTA)}, {"BT MIDI", "SYSTEM > BT", FMEM_NO_K},                 \
